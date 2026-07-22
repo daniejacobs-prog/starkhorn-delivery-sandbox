@@ -1,5 +1,6 @@
 # Security gates: required checks, not advisory. Tool versions verified
-# against primary sources on 2026-07-22.
+# against primary sources on 2026-07-22. Actions pinned to full commit SHAs
+# and no curl-pipe-shell, per this repo's own semgrep gate.
 name: security
 on: [pull_request]
 permissions:
@@ -8,21 +9,23 @@ jobs:
   semgrep:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: pipx install semgrep==1.170.1
       - run: semgrep scan --config p/default --error --metrics=off
   trivy:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: |
-          curl -sfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
-            | sh -s -- -b ./tribin v0.72.0
-          ./tribin/trivy fs --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,misconfig,secret .
+          curl -sfLO https://github.com/aquasecurity/trivy/releases/download/v0.72.0/trivy_0.72.0_Linux-64bit.tar.gz
+          curl -sfLO https://github.com/aquasecurity/trivy/releases/download/v0.72.0/trivy_0.72.0_checksums.txt
+          grep 'trivy_0.72.0_Linux-64bit.tar.gz$' trivy_0.72.0_checksums.txt | sha256sum -c -
+          tar -xzf trivy_0.72.0_Linux-64bit.tar.gz trivy
+          ./trivy fs --exit-code 1 --severity HIGH,CRITICAL --scanners vuln,misconfig,secret .
   gitleaks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - run: |
