@@ -267,3 +267,12 @@ def test_attachment_failures_retry_then_give_up(cfg, conn):
         attachments.ingest_pending(conn, cfg, Broken([CA]), log=quiet, isolate=False)
     r = conn.execute("SELECT attachments_status, att_attempts FROM messages").fetchone()
     assert tuple(r) == ("failed", 3)
+
+
+def test_own_client_address_beats_misfiled_folder(cfg):
+    cfg.customers[1].domains.append("clientb.example")
+    cfg.my_addresses.append("alex.x@clientb.example")
+    # Sent from the Client B identity but copied into Client A's sent folder
+    assert resolve_customer(cfg, CA, "alex.x@clientb.example", ["vendor@hcl.example"]) == ("Client B", "address")
+    # Ordinary mail in the Client A folder still follows the folder
+    assert resolve_customer(cfg, CA, "bob@other.example", []) == ("Client A", "folder")
