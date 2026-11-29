@@ -1,0 +1,2 @@
+# Build backend, locked so installs never fetch it unverified (used with --no-build-isolation)
+setuptools>=69

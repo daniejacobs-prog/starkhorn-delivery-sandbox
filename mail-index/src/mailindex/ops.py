@@ -12,7 +12,7 @@ from pathlib import Path
 
 from .config import Config, anthropic_api_key, config_path, data_dir
 
-BACKUPS_KEPT = 7
+BACKUPS_KEPT = 3  # on the same disk; Time Machine provides off-disk history
 
 
 # ---------- logging ----------
@@ -29,9 +29,10 @@ def setup_logging(verbose: bool = False) -> logging.Logger:
     fh = RotatingFileHandler(logs / "mailindex.log", maxBytes=5 * 1024 * 1024, backupCount=5, encoding="utf-8")
     fh.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(fh)
-    sh = logging.StreamHandler(sys.stdout)
-    sh.setFormatter(logging.Formatter("%(message)s"))
-    log.addHandler(sh)
+    if sys.stdout.isatty():  # launchd captures stdout in files that never rotate
+        sh = logging.StreamHandler(sys.stdout)
+        sh.setFormatter(logging.Formatter("%(message)s"))
+        log.addHandler(sh)
     return log
 
 
@@ -90,7 +91,9 @@ def doctor(cfg: Config | None, conn: sqlite3.Connection | None, client=None, onl
     c = Check()
     c(sys.version_info >= (3, 11), f"Python {sys.version.split()[0]}", "Install Python 3.11 or later")
     d = data_dir()
-    c((d.stat().st_mode & 0o077) == 0, f"Data folder is private ({d})", f"chmod 700 '{d}'")
+    private = [p for p in (d / "mailindex.db", d / "config.toml", d / "backups") if p.exists()]
+    loose = [p.name for p in private if p.stat().st_mode & 0o077]
+    c(not loose, "Database, config and backups are owner-only", f"chmod go-rwx in '{d}' for: {', '.join(loose)}")
     c(cfg is not None, f"Configuration found ({config_path()})", "Run 'mailindex init' and edit config.toml")
     if cfg is None:
         return c

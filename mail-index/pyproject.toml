@@ -19,9 +19,6 @@ dependencies = [
   "python-pptx>=1.0,<2",
 ]
 
-[project.optional-dependencies]
-test = ["pytest>=8"]
-
 [project.scripts]
 mailindex = "mailindex.cli:main"
 

@@ -101,11 +101,15 @@ brew install azure-cli          # once
 scripts/register-entra-app.sh   # creates "Mail Intelligence" and writes the IDs into config.toml
 ```
 
+If your account cannot grant consent for the organisation, the script still saves
+the IDs and tells you what to ask an administrator for.
+
 The script registers a public-client app (device-code sign-in, no client secret)
-with delegated, read-only Microsoft Graph permissions: `Mail.Read`,
-`Calendars.Read`, `User.Read`, `offline_access`. It looks the permission IDs up
-in your tenant rather than hard-coding them, and grants admin consent (your
-account needs the role to do that). Delegated permissions only reach the mailbox
+whose only permissions are delegated, read-only Microsoft Graph scopes:
+`Mail.Read`, `Calendars.Read`, `User.Read`, `offline_access`. It reuses an app
+only on an exact name match, declares the complete permission list (so nothing
+extra can ride along), looks the permission IDs up in your tenant, and grants
+consent for those four scopes only. Delegated permissions only reach the mailbox
 of whoever signs in; application permissions would reach every mailbox in the
 tenant, which is why they are not used.
 
@@ -141,10 +145,11 @@ run `mailindex backfill` again.
 |---|---|
 | Is everything healthy? | `mailindex doctor` (configuration, folder names, sign-in, API key, database integrity, last run, disk space, scheduled jobs) |
 | Logs | `~/Library/Application Support/StarkhornMailIndex/logs/` (`mailindex.log` rotates at 5 MB, 5 kept) |
-| Backups | Taken daily by the scheduled run, 7 kept, in `.../StarkhornMailIndex/backups/`; `mailindex backup` takes one now. Restore by stopping the jobs and copying a backup over `mailindex.db` |
+| Backups | Taken daily by the scheduled run, 3 kept, in `.../StarkhornMailIndex/backups/` (Time Machine gives you older, off-disk copies); `mailindex backup` takes one now |
+| Restore | `mailindex uninstall-launchd`; in the data folder `rm -f mailindex.db-wal mailindex.db-shm` (otherwise SQLite replays newer changes onto the restored file); copy the backup to `mailindex.db`; `mailindex install-launchd --load` |
 | Upgrade | `git pull`, then `scripts/install-macos.sh`. The database schema is versioned and migrates itself; an older program refuses a newer database |
 | Stop | `mailindex uninstall-launchd` (your data stays) |
-| Remove everything | `mailindex uninstall-launchd`, then delete the data folder, `~/.mailindex-venv`, the Keychain item `mailindex-anthropic` and the app registration |
+| Remove everything | `mailindex uninstall-launchd`; delete the data folder, `~/.mailindex-venv` and `~/bin/mailindex`; `security delete-generic-password -s mailindex-anthropic` (API key) and `security delete-generic-password -s msal-extensions` (Microsoft sign-in); delete the app registration in Entra |
 
 ## Commands
 
@@ -188,7 +193,7 @@ run `mailindex backfill` again.
 ```bash
 python3 -m venv .venv
 .venv/bin/pip install --require-hashes -r requirements.lock -r requirements-dev.lock
-.venv/bin/pip install --no-deps -e .
+.venv/bin/pip install --no-deps --no-build-isolation -e .
 .venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
 .venv/bin/mypy src
 .venv/bin/pytest
@@ -197,12 +202,15 @@ python3 -m venv .venv
 - Tests use fictional data and fake Graph and Claude clients; they make no network
   calls, except one that points the real Anthropic SDK at a closed local port to
   prove the request shape is accepted.
-- CI (`.github/workflows/mailindex.yml`) runs the same steps on Linux and macOS
-  for every pull request and push to `claude/**` branches. The repository's
+- CI (`.github/workflows/mailindex.yml`) runs the same steps on Linux and macOS,
+  on Python 3.11 and 3.13, for every pull request and push to `claude/**`
+  branches. Python versions are provisioned by a hash-pinned `uv`. The repository's
   security workflow (semgrep, trivy, gitleaks) runs on pull requests.
-- Dependencies are pinned with hashes for all platforms (`uv pip compile
-  --universal --generate-hashes`). To update: edit `pyproject.toml` or
-  `requirements-dev.in`, regenerate the lock files, run `pip-audit -r
-  requirements.lock`, and run the tests.
+- Dependencies, including the build backend, are pinned with hashes for all
+  platforms (`uv pip compile --universal --generate-hashes`):
+  `requirements.lock` from `pyproject.toml` + `requirements-build.in`,
+  `requirements-dev.lock` from `requirements-dev.in`, `requirements-ci.lock`
+  from `requirements-ci.in`. To update: edit the inputs, regenerate, run
+  `pip-audit -r requirements.lock`, and run the tests.
 - The scripts in `scripts/` pass `shellcheck`. They have not been run against a
   live tenant or Mac from this repository's CI.

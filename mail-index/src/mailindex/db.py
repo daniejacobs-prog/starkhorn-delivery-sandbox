@@ -217,8 +217,14 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path, check_same_thread=False, timeout=30)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 30000")
-    conn.executescript(SCHEMA)
-    migrate(conn)
+    existing = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'").fetchone()
+    if existing:
+        migrate(conn)  # bring an older database up to date before the current schema is applied
+        conn.executescript(SCHEMA)
+    else:
+        conn.executescript(SCHEMA)  # a new database is created at the current version
+        conn.execute(f"PRAGMA user_version = {int(SCHEMA_VERSION)}")
+        conn.commit()
     if new:
         with contextlib.suppress(OSError):
             path.chmod(0o600)

@@ -8,10 +8,12 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import plistlib
 import shutil
 import subprocess
 import sys
+import time
 import webbrowser
 from pathlib import Path
 
@@ -148,9 +150,7 @@ def cmd_run(a):
         for name, fn in stages:
             try:
                 res[name] = fn()
-            except SystemExit:
-                raise
-            except Exception as exc:
+            except (Exception, SystemExit) as exc:  # e.g. expired sign-in: later stages (backup) still run
                 conn.rollback()
                 res[name] = f"failed: {type(exc).__name__}: {exc}"[:300]
                 logging.getLogger("mailindex").exception("stage %s failed", name)
@@ -257,17 +257,28 @@ def cmd_install_launchd(a):
         },
     }
     uid = subprocess.run(["id", "-u"], capture_output=True, text=True).stdout.strip()
+    env = {"MAILINDEX_HOME": os.environ["MAILINDEX_HOME"]} if os.environ.get("MAILINDEX_HOME") else {}
     for name, spec in jobs.items():
         label = LABELS[name]
         spec.update(Label=label, StandardOutPath=str(logs / f"{name}.log"), StandardErrorPath=str(logs / f"{name}.err"))
+        if env:
+            spec["EnvironmentVariables"] = env
         path = agents / f"{label}.plist"
         with path.open("wb") as fh:
             plistlib.dump(spec, fh)
         print(f"Wrote {path}")
         if a.load:
             subprocess.run(["launchctl", "bootout", f"gui/{uid}", str(path)], capture_output=True)
-            subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(path)], check=False)
-    print("Loaded." if a.load else "Run again with --load to start them.")
+            for attempt in range(5):  # bootout completes asynchronously; bootstrap can briefly fail
+                done = subprocess.run(["launchctl", "bootstrap", f"gui/{uid}", str(path)], capture_output=True)
+                if done.returncode == 0:
+                    break
+                time.sleep(1 + attempt)
+            else:
+                raise SystemExit(f"Could not load {label}: {done.stderr.decode().strip()}")
+            print(f"Loaded {label}")
+    if not a.load:
+        print("Run again with --load to start them.")
 
 
 def main(argv: list[str] | None = None) -> None:

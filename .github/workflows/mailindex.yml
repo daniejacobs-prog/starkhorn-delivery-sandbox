@@ -1,6 +1,8 @@
-# Tests, lint and type checks for mail-index on Linux and macOS.
-# Actions pinned to full commit SHAs and dependencies installed from hash-locked
-# files, per this repository's security gates.
+# Tests, lint and type checks for mail-index on Linux and macOS, on the oldest
+# supported Python (3.11) and the current one (3.13).
+# The checkout action is pinned to a full commit SHA; every Python package,
+# including the build backend and uv (which provisions the Python versions),
+# is installed from hash-locked files.
 name: mailindex
 on:
   pull_request:
@@ -16,16 +18,26 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
+        python: ["3.11", "3.13"]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
         working-directory: mail-index
+    env:
+      PY: ${{ matrix.python }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: python3 --version && python3 -m venv .venv
+        with:
+          persist-credentials: false
+      - name: Provision Python with hash-pinned uv
+        run: |
+          python3 -m venv .tools
+          .tools/bin/python -m pip install --require-hashes -r requirements-ci.lock
+          .tools/bin/uv venv --seed --python "$PY" .venv
+          .venv/bin/python --version
       - run: .venv/bin/python -m pip install --require-hashes -r requirements.lock -r requirements-dev.lock
-      - run: .venv/bin/python -m pip install --no-deps -e .
+      - run: .venv/bin/python -m pip install --no-deps --no-build-isolation -e .
       - run: .venv/bin/ruff check src tests
       - run: .venv/bin/ruff format --check src tests
-      - run: .venv/bin/mypy src
+      - run: .venv/bin/mypy src --python-version "$PY"
       - run: .venv/bin/pytest

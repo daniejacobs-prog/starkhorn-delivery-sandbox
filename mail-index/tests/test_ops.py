@@ -70,3 +70,41 @@ def test_cli_init_then_doctor(capsys):
         cli.main(["doctor", "--offline"])
     out = capsys.readouterr().out
     assert "OK   Configuration found" in out and "FAIL Your addresses configured" in out
+
+
+def test_new_database_skips_migrations_existing_one_runs_them(monkeypatch, tmp_path):
+    monkeypatch.setattr(db, "MIGRATIONS", {db.SCHEMA_VERSION: ["CREATE TABLE migration_marker(x)"]})
+    fresh = db.connect(tmp_path / "fresh.db")
+    has = "SELECT 1 FROM sqlite_master WHERE name = 'migration_marker'"
+    assert fresh.execute(has).fetchone() is None  # created at the current version directly
+    fresh.execute("PRAGMA user_version = 0")  # simulate a database from before versioning
+    fresh.commit()
+    fresh.close()
+    upgraded = db.connect(tmp_path / "fresh.db")
+    assert upgraded.execute(has).fetchone() is not None
+    assert upgraded.execute("PRAGMA user_version").fetchone()[0] == db.SCHEMA_VERSION
+
+
+def test_run_keeps_going_after_expired_sign_in(monkeypatch, conn):
+    cli.main(["init"])
+
+    def expired(*_a, **_k):
+        raise SystemExit("Sign-in has expired. Run 'mailindex login'.")
+
+    monkeypatch.setattr(cli, "_ingest", expired)
+    cli.main(["run"])
+    detail = conn.execute("SELECT detail FROM runs ORDER BY id DESC LIMIT 1").fetchone()[0]
+    assert "Sign-in has expired" in detail and "backup" in detail
+    assert list((data_dir() / "backups").glob("mailindex-*.db"))
+
+
+def test_logging_does_not_echo_when_not_a_terminal():
+    log = ops.setup_logging()
+    try:
+        assert all(
+            not isinstance(h, __import__("logging").StreamHandler) or hasattr(h, "baseFilename") for h in log.handlers
+        )
+    finally:
+        for h in list(log.handlers):
+            log.removeHandler(h)
+            h.close()

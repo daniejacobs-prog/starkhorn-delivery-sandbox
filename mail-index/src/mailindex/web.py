@@ -246,6 +246,9 @@ def create_app(cfg: Config, conn=None, port: int | None = None, client_factory=N
 
 
 def serve(cfg: Config) -> None:
+    import logging
+
+    logging.getLogger("werkzeug").setLevel(logging.WARNING)  # access lines would record the sign-in link
     app = create_app(cfg)
     print(f"Dashboard on http://127.0.0.1:{cfg.port}  (open it with 'mailindex open')")
     app.run(host="127.0.0.1", port=cfg.port, debug=False, threaded=True)

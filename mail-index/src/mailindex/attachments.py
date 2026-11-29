@@ -158,11 +158,11 @@ def _parse(ext: str, raw: bytes) -> tuple[str, str, str]:
         with tempfile.NamedTemporaryFile(suffix=ext) as fh:
             fh.write(raw)
             fh.flush()
-            out = subprocess.run(["textutil", "-convert", "txt", "-stdout", fh.name], capture_output=True, timeout=60)
+            proc = subprocess.run(["textutil", "-convert", "txt", "-stdout", fh.name], capture_output=True, timeout=60)
         return (
-            ("extracted", out.stdout.decode("utf-8", "replace"), "")
-            if out.returncode == 0
-            else ("error", out.stderr.decode()[:300], "")
+            ("extracted", proc.stdout.decode("utf-8", "replace"), "")
+            if proc.returncode == 0
+            else ("error", proc.stderr.decode()[:300], "")
         )
     if ext in TEXT_TYPES:
         return "extracted", _decode(raw), ""
