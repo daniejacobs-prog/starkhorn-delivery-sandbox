@@ -60,6 +60,7 @@ class Config:
     max_chars_per_attachment: int = 15000
     concurrency: int = 4
     daily_cap_usd: float = 20.0
+    run_recent_days: int = 7
     price_input_per_mtok: float = 4.0
     price_output_per_mtok: float = 20.0
     board_days: int = 60
@@ -128,6 +129,7 @@ def load_config(path: Path | None = None) -> Config:
         max_chars_per_attachment=int(att.get("max_chars_per_attachment", d.max_chars_per_attachment)),
         concurrency=int(a.get("concurrency", d.concurrency)),
         daily_cap_usd=float(a.get("daily_cap_usd", d.daily_cap_usd)),
+        run_recent_days=int(a.get("run_recent_days", d.run_recent_days)),
         price_input_per_mtok=float(a.get("price_input_per_mtok", d.price_input_per_mtok)),
         price_output_per_mtok=float(a.get("price_output_per_mtok", d.price_output_per_mtok)),
         board_days=int(plan.get("board_days", d.board_days)),

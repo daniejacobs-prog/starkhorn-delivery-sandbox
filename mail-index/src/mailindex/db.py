@@ -155,14 +155,15 @@ CREATE TABLE IF NOT EXISTS batches (
     id          TEXT PRIMARY KEY,
     created_at  TEXT,
     requests    INTEGER,
-    status      TEXT,                              -- in_progress | collected
+    status      TEXT,                              -- in_progress | collected | lost
     collected_at TEXT
 );
 
 CREATE TABLE IF NOT EXISTS batch_items (
     custom_id   TEXT PRIMARY KEY,
     batch_id    TEXT,
-    message_ids TEXT                               -- JSON list, in the order sent
+    message_ids TEXT,                              -- JSON list, in the order sent
+    refs        TEXT                               -- JSON ref labels used in the request
 );
 
 CREATE TABLE IF NOT EXISTS usage (
@@ -176,10 +177,17 @@ CREATE TABLE IF NOT EXISTS usage (
     cache_write_tokens INTEGER
 );
 
--- Full-text search over email and attachment text.
+-- Full-text search over email, attachment and signal text.
 CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
     kind UNINDEXED, ref_id UNINDEXED, message_id UNINDEXED, title, body,
     tokenize = 'porter unicode61'
+);
+-- (kind, ref_id) -> search rowid, so re-indexing deletes by rowid instead of scanning the index.
+CREATE TABLE IF NOT EXISTS search_map (
+    kind   TEXT NOT NULL,
+    ref_id TEXT NOT NULL,
+    row_id INTEGER NOT NULL,
+    PRIMARY KEY (kind, ref_id)
 );
 
 CREATE TABLE IF NOT EXISTS runs (
@@ -229,9 +237,13 @@ def single_instance(name: str = "pipeline"):
 
 def index_text(conn: sqlite3.Connection, kind: str, ref_id: str, message_id: str,
                title: str, body: str) -> None:
-    conn.execute("DELETE FROM search WHERE kind = ? AND ref_id = ?", (kind, ref_id))
-    conn.execute("INSERT INTO search(kind, ref_id, message_id, title, body) VALUES (?,?,?,?,?)",
-                 (kind, ref_id, message_id, title or "", body or ""))
+    old = conn.execute("SELECT row_id FROM search_map WHERE kind = ? AND ref_id = ?", (kind, ref_id)).fetchone()
+    if old:
+        conn.execute("DELETE FROM search WHERE rowid = ?", (old[0],))
+    cur = conn.execute("INSERT INTO search(kind, ref_id, message_id, title, body) VALUES (?,?,?,?,?)",
+                       (kind, ref_id, message_id, title or "", body or ""))
+    conn.execute("INSERT OR REPLACE INTO search_map(kind, ref_id, row_id) VALUES (?,?,?)",
+                 (kind, ref_id, cur.lastrowid))
 
 
 def log_run(conn: sqlite3.Connection, kind: str, started: str, detail: str) -> None:
@@ -242,11 +254,14 @@ def log_run(conn: sqlite3.Connection, kind: str, started: str, detail: str) -> N
     conn.commit()
 
 
-def spend_today_usd(conn: sqlite3.Connection, price_in: float, price_out: float) -> float:
-    """Measured spend since midnight UTC (batch requests at half price)."""
+def spend_today_usd(conn: sqlite3.Connection, price_in: float, price_out: float,
+                    include_batch: bool = False) -> float:
+    """Measured spend since midnight UTC. The daily cap ignores batch spend, which you approve
+    separately when you run the backfill (batch requests are counted at half price)."""
     since = datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00")
+    modes = "('sync','ask','draft','batch')" if include_batch else "('sync','ask','draft')"
     total = 0.0
-    for r in conn.execute("SELECT * FROM usage WHERE at >= ?", (since,)):
+    for r in conn.execute(f"SELECT * FROM usage WHERE at >= ? AND mode IN {modes}", (since,)):
         factor = 0.5 if r["mode"] == "batch" else 1.0
         total += factor * (
             (r["input_tokens"] or 0) * price_in + (r["output_tokens"] or 0) * price_out

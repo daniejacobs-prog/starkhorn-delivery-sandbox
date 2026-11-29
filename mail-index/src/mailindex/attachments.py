@@ -8,8 +8,10 @@
   image or document blocks.
 - Small inline images (signature logos) are recorded, not analysed. Large inline
   images are usually pasted screenshots and are analysed like any other image.
-- Parsing runs in a separate process with a time limit, so a malformed or
-  hostile file cannot hang or crash the run.
+- PDF and Office files are parsed in one long-lived worker process with a time
+  limit, so a malformed or hostile file cannot hang or crash the run.
+- Emails attached to emails are opened as raw MIME, so their own attachments are
+  extracted too.
 """
 
 from __future__ import annotations
@@ -20,7 +22,10 @@ import email
 import email.policy
 import hashlib
 import io
+import atexit
 import multiprocessing as mp
+from concurrent.futures import ProcessPoolExecutor, TimeoutError as FutureTimeout
+from concurrent.futures.process import BrokenProcessPool
 import shutil
 import sqlite3
 import subprocess
@@ -37,11 +42,13 @@ TABLE_TYPES = {".csv", ".tsv"}
 TEXTUTIL_TYPES = {".doc", ".rtf", ".odt", ".rtfd", ".wordml", ".webarchive"}
 IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
                ".gif": "image/gif", ".webp": "image/webp"}
-NATIVE_IMAGE_MAX = 5 * 1024 * 1024
-NATIVE_PDF_MAX = 32 * 1024 * 1024
+NATIVE_IMAGE_MAX = int(3.7 * 1024 * 1024)   # 5 MB API limit applies after base64 (x 4/3)
+NATIVE_PDF_MAX = 15 * 1024 * 1024           # keeps a request well inside the 32 MB limit
+NATIVE_PDF_PAGES = 100                      # scanned documents longer than this are not sent
 MIN_IMAGE_BYTES = 15 * 1024          # smaller images are nearly always logos or icons
 INLINE_SCREENSHOT_BYTES = 60 * 1024  # inline images at least this big are usually pasted screenshots
 MAX_PARSE_BYTES = 60 * 1024 * 1024
+ISOLATED = {".pdf", ".docx", ".docm", ".xlsx", ".xlsm", ".pptx"} | TEXTUTIL_TYPES
 PARSE_TIMEOUT = 90
 MAX_ATTEMPTS = 3
 
@@ -93,7 +100,8 @@ def _parse(ext: str, raw: bytes) -> tuple[str, str, str]:
         text = "\n\n".join(f"[Page {i + 1}]\n{(p.extract_text() or '').strip()}" for i, p in enumerate(pages))
         words = sum(len((p.extract_text() or "").split()) for p in pages)
         if words < 20 * max(1, len(pages)):  # no real text layer: a scan
-            return ("native" if len(raw) <= NATIVE_PDF_MAX else "too_large"), text, ""
+            ok = len(raw) <= NATIVE_PDF_MAX and len(pages) <= NATIVE_PDF_PAGES
+            return ("native" if ok else "too_large"), text, ""
         return "extracted", text, ""
     if ext in (".docx", ".docm"):
         import docx
@@ -148,11 +156,42 @@ def _decode(raw: bytes) -> str:
     return raw.decode("latin-1")
 
 
-def _child(ext, raw, q):
+def _parse_safe(ext: str, raw: bytes) -> tuple[str, str, str]:
     try:
-        q.put(_parse(ext, raw))
+        return _parse(ext, raw)
     except Exception as exc:  # corrupt, encrypted or malformed
-        q.put(("error", f"{type(exc).__name__}: {exc}"[:300], ""))
+        return "error", f"{type(exc).__name__}: {exc}"[:300], ""
+
+
+class _Worker:
+    """One parser process, reused across files and replaced if a file hangs or crashes it."""
+
+    def __init__(self):
+        self.pool: ProcessPoolExecutor | None = None
+
+    def run(self, ext: str, raw: bytes) -> tuple[str, str, str]:
+        if self.pool is None:
+            self.pool = ProcessPoolExecutor(max_workers=1, mp_context=mp.get_context("spawn"),
+                                            max_tasks_per_child=500)
+        try:
+            return self.pool.submit(_parse_safe, ext, raw).result(timeout=PARSE_TIMEOUT)
+        except FutureTimeout:
+            self.reset()
+            return "error", f"parser timed out after {PARSE_TIMEOUT}s", ""
+        except BrokenProcessPool:
+            self.reset()
+            return "error", "parser process crashed", ""
+
+    def reset(self) -> None:
+        if self.pool is not None:
+            for proc in list(getattr(self.pool, "_processes", {}).values()):
+                proc.kill()
+            self.pool.shutdown(wait=False, cancel_futures=True)
+            self.pool = None
+
+
+_WORKER = _Worker()
+atexit.register(_WORKER.reset)
 
 
 def extract(name: str, content_type: str, raw: bytes, isolate: bool = True) -> tuple[str, str, str]:
@@ -166,23 +205,9 @@ def extract(name: str, content_type: str, raw: bytes, isolate: bool = True) -> t
         ext = ".txt"
     if len(raw) > MAX_PARSE_BYTES:
         return "too_large", "", ""
-    if not isolate:
-        try:
-            return _parse(ext, raw)
-        except Exception as exc:
-            return "error", f"{type(exc).__name__}: {exc}"[:300], ""
-    ctx = mp.get_context("spawn")
-    q = ctx.Queue()
-    proc = ctx.Process(target=_child, args=(ext, raw, q), daemon=True)
-    proc.start()
-    try:
-        result = q.get(timeout=PARSE_TIMEOUT)
-    except Exception:
-        result = ("error", f"parser timed out after {PARSE_TIMEOUT}s", "")
-    proc.join(5)
-    if proc.is_alive():
-        proc.kill()
-    return result
+    if isolate and ext in ISOLATED:
+        return _WORKER.run(ext, raw)
+    return _parse_safe(ext, raw)
 
 
 # ---------- ingestion from Graph ----------
@@ -194,56 +219,83 @@ def _item_to_text(item: dict) -> str:
             f"{(item.get('body') or {}).get('content', '')}")
 
 
+def _mime_parts(raw: bytes) -> tuple[str, list[tuple[str, str, bytes]]]:
+    """Text of an attached email, plus its own attached files as (name, type, bytes)."""
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    body = msg.get_body(preferencelist=("plain", "html"))
+    text = (f"From: {msg['from']}\nTo: {msg['to']}\nDate: {msg['date']}\nSubject: {msg['subject']}\n\n"
+            f"{body.get_content() if body else ''}")
+    files = []
+    for part in msg.iter_attachments():
+        payload = part.get_payload(decode=True)
+        if payload:
+            files.append((part.get_filename() or "(unnamed)", part.get_content_type(), payload))
+    return text, files
+
+
+def _process_file(conn, cfg: Config, name: str, ctype: str, raw: bytes, isolate: bool):
+    """(sha, path, status, text, profile, summary) for one file, reusing earlier work on the same bytes."""
+    sha = hashlib.sha256(raw).hexdigest()
+    prior = conn.execute(
+        """SELECT status, text, profile, summary, path FROM attachments
+           WHERE sha256 = ? AND status NOT IN ('error') ORDER BY summary IS NULL LIMIT 1""", (sha,)).fetchone()
+    if prior:   # same file seen before: never re-parse or re-analyse
+        return sha, prior["path"], prior["status"], prior["text"], prior["profile"], prior["summary"]
+    status, text, profile = extract(name, ctype, raw, isolate)
+    path = _store(raw, sha, _ext(name)) if status == "native" else None
+    return sha, path, status, text, profile, None
+
+
+def _save(conn, att_id, message_id, name, ctype, size, inline, kind, sha, path, status, text, profile, summary):
+    conn.execute(
+        """INSERT INTO attachments (id, message_id, name, content_type, size, is_inline, kind,
+               sha256, path, status, text, profile, summary, created_at)
+           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           ON CONFLICT(id) DO UPDATE SET status=excluded.status, text=excluded.text, sha256=excluded.sha256,
+               profile=excluded.profile, path=excluded.path, summary=COALESCE(attachments.summary, excluded.summary)""",
+        (att_id, message_id, name, ctype, size, int(inline), kind, sha, path, status, text, profile, summary, now_iso()))
+    if text:
+        index_text(conn, "attachment", att_id, message_id, name, text)
+
+
 def ingest_for_message(conn: sqlite3.Connection, cfg: Config, client, message_id: str,
                        isolate: bool = True) -> int:
     count = 0
-    for a in client.paged(f"/me/messages/{message_id}/attachments"):
+    listing = client.paged(f"/me/messages/{message_id}/attachments",
+                           {"$select": "id,name,contentType,size,isInline"})
+    for a in listing:
         kind = a.get("@odata.type", "").rsplit(".", 1)[-1]
-        name = a.get("name") or "(unnamed)"
-        ctype = a.get("contentType") or ""
-        inline = bool(a.get("isInline"))
-        sha = path = None
-        status, text, profile, summary = "unsupported", "", "", None
+        name, ctype = a.get("name") or "(unnamed)", a.get("contentType") or ""
+        inline, size = bool(a.get("isInline")), a.get("size") or 0
+        base = f"/me/messages/{message_id}/attachments/{a['id']}"
 
         if kind == "fileAttachment":
-            if inline and _ext(name) in IMAGE_TYPES and (a.get("size") or 0) < INLINE_SCREENSHOT_BYTES:
-                status = "skipped_inline"
+            if inline and _ext(name) in IMAGE_TYPES and size < INLINE_SCREENSHOT_BYTES:
+                _save(conn, a["id"], message_id, name, ctype, size, inline, kind, None, None,
+                      "skipped_inline", "", "", None)   # a logo: not even downloaded
             else:
                 b64 = a.get("contentBytes")
-                raw = base64.b64decode(b64) if b64 else client.get_bytes(
-                    f"/me/messages/{message_id}/attachments/{a['id']}/$value")
-                sha = hashlib.sha256(raw).hexdigest()
-                prior = conn.execute(
-                    """SELECT status, text, profile, summary, path FROM attachments
-                       WHERE sha256 = ? AND status NOT IN ('error') ORDER BY summary IS NULL LIMIT 1""",
-                    (sha,)).fetchone()
-                if prior:   # same file seen before: reuse, never re-parse or re-analyse
-                    status, text, profile, summary, path = (prior["status"], prior["text"],
-                                                            prior["profile"], prior["summary"], prior["path"])
-                else:
-                    status, text, profile = extract(name, ctype, raw, isolate)
-                    if status == "native":
-                        path = _store(raw, sha, _ext(name))
+                raw = base64.b64decode(b64) if b64 else client.get_bytes(f"{base}/$value")
+                _save(conn, a["id"], message_id, name, ctype, size, inline, kind,
+                      *_process_file(conn, cfg, name, ctype, raw, isolate))
         elif kind == "itemAttachment":
-            full = client.get(f"/me/messages/{message_id}/attachments/{a['id']}",
-                              {"$expand": "microsoft.graph.itemattachment/item"})
-            text = _item_to_text(full.get("item") or {})
-            sha = hashlib.sha256(text.encode()).hexdigest()
-            status = "extracted"
+            try:   # an attached email as raw MIME: its text and its own attachments
+                text, files = _mime_parts(client.get_bytes(f"{base}/$value"))
+            except Exception:   # not an email (event, contact) or no MIME: fall back to the item's fields
+                full = client.get(base, {"$expand": "microsoft.graph.itemattachment/item"})
+                text, files = _item_to_text(full.get("item") or {}), []
+            _save(conn, a["id"], message_id, name, ctype, size, inline, kind,
+                  hashlib.sha256(text.encode()).hexdigest(), None, "extracted", text, "", None)
+            for n, (fname, ftype, raw) in enumerate(files, 1):
+                _save(conn, f"{a['id']}#{n}", message_id, f"{name} / {fname}", ftype, len(raw), False, "nested",
+                      *_process_file(conn, cfg, fname, ftype, raw, isolate))
+                count += 1
         elif kind == "referenceAttachment":
-            status, text = "reference_link", a.get("sourceUrl", "") or ""
-
-        conn.execute(
-            """INSERT INTO attachments (id, message_id, name, content_type, size, is_inline, kind,
-                   sha256, path, status, text, profile, summary, created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-               ON CONFLICT(id) DO UPDATE SET status=excluded.status, text=excluded.text,
-                   profile=excluded.profile, path=excluded.path""",
-            (a["id"], message_id, name, ctype, a.get("size"), int(inline), kind, sha, path,
-             status, text, profile, summary, now_iso()),
-        )
-        if text:
-            index_text(conn, "attachment", a["id"], message_id, name, text)
+            _save(conn, a["id"], message_id, name, ctype, size, inline, kind, None, None,
+                  "reference_link", a.get("sourceUrl", "") or "", "", None)
+        else:
+            _save(conn, a["id"], message_id, name, ctype, size, inline, kind or "unknown", None, None,
+                  "unsupported", "", "", None)
         count += 1
     conn.execute("UPDATE messages SET attachments_status='done', attachments_error=NULL WHERE id = ?",
                  (message_id,))

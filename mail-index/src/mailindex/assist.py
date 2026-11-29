@@ -20,12 +20,16 @@ from .db import now_iso
 OPEN = "('todo','in_progress','waiting')"
 
 
+def _fence(text: str) -> str:
+    return re.sub(r"</(source|email)", r"&lt;/\1", text or "", flags=re.I)
+
+
 # ---------- daily brief (deterministic, no model call) ----------
 
 def brief(conn: sqlite3.Connection, cfg: Config, today: date | None = None) -> dict:
     today = today or date.today()
     soon = (today + timedelta(days=7)).isoformat()
-    day_ago = (datetime.now(timezone.utc) - timedelta(hours=24)).isoformat()
+    day_ago = (datetime.now(timezone.utc) - timedelta(hours=24)).strftime("%Y-%m-%dT%H:%M:%SZ")
     q = lambda sql, *a: [dict(r) for r in conn.execute(sql, a)]  # noqa: E731
     base = """SELECT s.*, m.subject, m.web_link, m.from_name, m.received_at
               FROM signals s LEFT JOIN messages m ON m.id = s.message_id"""
@@ -46,16 +50,16 @@ def brief(conn: sqlite3.Connection, cfg: Config, today: date | None = None) -> d
         "now": only_new(now),
         "waiting_escalate": only_new(chase),
         "due_this_week": only_new(week),
-        "new_risks": q(f"{base} WHERE s.type IN ('risk','dependency') AND s.created_at >= ? ORDER BY s.score DESC",
+        "new_risks": q(f"{base} WHERE s.type IN ('risk','dependency') AND m.received_at >= ? AND s.status != 'rejected' ORDER BY s.score DESC LIMIT 15",
                        day_ago),
-        "new_decisions": q(f"{base} WHERE s.type = 'decision' AND s.created_at >= ? ORDER BY s.created_at DESC",
+        "new_decisions": q(f"{base} WHERE s.type = 'decision' AND m.received_at >= ? AND s.status != 'rejected' ORDER BY m.received_at DESC LIMIT 15",
                            day_ago),
         "relationship_and_opportunity": q(
-            f"{base} WHERE s.type IN ('relationship','opportunity') AND s.created_at >= ? ORDER BY s.created_at DESC",
+            f"{base} WHERE s.type IN ('relationship','opportunity') AND m.received_at >= ? AND s.status != 'rejected' ORDER BY m.received_at DESC LIMIT 15",
             day_ago),
         "meetings": _meetings(conn, today),
-        "changed": q("""SELECT customer, COUNT(*) AS new_signals FROM signals WHERE created_at >= ?
-                        GROUP BY customer ORDER BY new_signals DESC""", day_ago),
+        "changed": q("""SELECT s.customer, COUNT(*) AS new_signals FROM signals s JOIN messages m ON m.id = s.message_id
+                        WHERE m.received_at >= ? GROUP BY s.customer ORDER BY new_signals DESC""", day_ago),
     }
 
 
@@ -144,7 +148,7 @@ def ask(conn: sqlite3.Connection, cfg: Config, question: str, client=None) -> di
         return {"answer": "Nothing in the index matches that question.", "sources": []}
     ctx = "\n\n".join(
         f"[{i}] {s.get('received_at', '')[:10]} {s.get('from_name') or ''} | {s.get('subject') or s['title']} "
-        f"| customer: {s.get('customer') or 'unknown'}\n<source>\n{s['text']}\n</source>"
+        f"| customer: {s.get('customer') or 'unknown'}\n<source>\n{_fence(s['text'])}\n</source>"
         for i, s in enumerate(sources, 1))
     client = client or make_client()
     resp = client.beta.messages.create(
@@ -187,7 +191,7 @@ def draft(conn: sqlite3.Connection, cfg: Config, signal_id: int, client=None) ->
         messages=[{"role": "user", "content":
                    f"Write {kind} from {first}. Item: {s['title']} (owner: {s['owner']}, due: {s['due_date'] or 'none'}).\n"
                    f"Original email from {s['from_name']} on {s['sent_at']}, subject {s['subject']}:\n"
-                   f"<email>\n{(s['unique_body'] or '')[:6000]}\n</email>"}])
+                   f"<email>\n{_fence((s['unique_body'] or '')[:6000])}\n</email>"}])
     record_usage(conn, "draft", 0, resp.usage)
     if resp.stop_reason == "refusal":
         return {"text": "", "warning": "The model declined to draft this reply."}

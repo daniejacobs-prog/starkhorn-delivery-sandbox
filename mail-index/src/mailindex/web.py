@@ -12,7 +12,7 @@ import hmac
 import secrets
 from datetime import date, datetime, timedelta, timezone
 
-from flask import Flask, abort, jsonify, redirect, render_template, request
+from flask import Flask, abort, g, jsonify, redirect, render_template, request
 
 from . import assist
 from .config import Config, data_dir
@@ -36,8 +36,23 @@ def create_app(cfg: Config, conn=None, port: int | None = None, client_factory=N
     token = dashboard_token()
     port = port or cfg.port
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-    db = conn or connect()
     client = (client_factory or (lambda: None))
+
+    class _DB:
+        """One SQLite connection per request (the server is multi-threaded); tests may inject one."""
+        def __getattr__(self, name):
+            if conn is not None:
+                return getattr(conn, name)
+            if "db" not in g:
+                g.db = connect()
+            return getattr(g.db, name)
+    db = _DB()
+
+    @app.teardown_appcontext
+    def _close(_exc):
+        c = g.pop("db", None)
+        if c is not None:
+            c.close()
 
     @app.before_request
     def _guard():
@@ -206,4 +221,4 @@ def create_app(cfg: Config, conn=None, port: int | None = None, client_factory=N
 def serve(cfg: Config) -> None:
     app = create_app(cfg)
     print(f"Dashboard on http://127.0.0.1:{cfg.port}  (open it with 'mailindex open')")
-    app.run(host="127.0.0.1", port=cfg.port, debug=False, threaded=False)
+    app.run(host="127.0.0.1", port=cfg.port, debug=False, threaded=True)

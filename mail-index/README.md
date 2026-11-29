@@ -58,11 +58,11 @@ Horizon: **Now** = P1, due within 2 working days, or a request older than 2 days
 |---|---|
 | Analyse each conversation once, using only the new text of each email (Graph `uniqueBody`, with local quote stripping as a fallback) | Reply chains repeat their history; on a sample client reply, stripping removed 85% of the text |
 | Earlier messages reach the model as one-line summaries | Context without paying for the same text again |
-| Attachments de-duplicated by content hash; each analysed once | The same file is often attached to every reply |
+| Attachments de-duplicated by content hash; each analysed once. Small inline logos are never downloaded | The same file is often attached to every reply |
 | Large spreadsheets reach the model as a profile (sheets, headers, row counts, value counts, first rows); the full text stays local and searchable | Data exports of thousands of rows cost a lot and add little |
 | Copies of the same email (same Internet message ID) analysed once | Mail copied into more than one folder |
 | The backlog uses the Message Batches API | Half the standard price |
-| Scheduled runs use synchronous calls with server-side refusal fallbacks; a daily spend cap stops them | Fresh mail is analysed within 30 minutes, with bounded cost |
+| Scheduled runs analyse only mail from the last 7 days, synchronously with server-side refusal fallbacks, under a daily spend cap; older mail always goes through the half-price backfill | Fresh mail is analysed within 30 minutes; the backlog never runs at full price by accident |
 | Reply drafts are generated only when you press the button | Output tokens cost five times input tokens |
 | Measured token usage is stored and drives later estimates | Estimates become accurate after the first run |
 
@@ -122,7 +122,7 @@ mailindex backfill              # submit the backlog at half price
 mailindex install-launchd --load
 ```
 
-The scheduled job (`mailindex run`, every 30 minutes) syncs, collects finished batches, analyses new mail within the daily cap and replans. A notification with the brief arrives at 07:40 on weekdays.
+The scheduled job (`mailindex run`, every 30 minutes) syncs, collects finished batches, analyses the last 7 days of mail within the daily cap and replans. Each stage is isolated, so one failure does not stop the others. A notification with the brief arrives at 07:40 on weekdays. If `mailindex status` ever shows older mail queued (for example after a batch expired), run `mailindex backfill` again.
 
 ## Commands
 
@@ -134,7 +134,7 @@ The scheduled job (`mailindex run`, every 30 minutes) syncs, collects finished b
 | `analyse [--limit N] [--dry-run]` | Analyse queued mail now at standard prices |
 | `backfill [--dry-run]` | Submit the whole backlog to the Batches API at half price |
 | `collect` | Collect finished batches (the scheduled run does this too) |
-| `run` | The scheduled job |
+| `run` | The scheduled job (recent mail only; older mail goes to `backfill`) |
 | `brief [--notify]` | Print the daily intelligence brief |
 | `serve` / `open` | Run the dashboard / open it in your browser |
 | `status` | Counts, spend today, folder errors, recent runs |
@@ -147,14 +147,15 @@ The scheduled job (`mailindex run`, every 30 minutes) syncs, collects finished b
 - **Secrets in the Keychain.** Microsoft tokens (MSAL) and the Anthropic key.
 - **Dashboard.** It listens on 127.0.0.1 only and needs a sign-in link (`mailindex open`) that sets a secure cookie; every change also needs a per-install token. Other websites in your browser and other users on the Mac cannot read or change it. Email text is always rendered as text, never HTML.
 - **Untrusted content.** Email and attachment text is fenced and the model is told never to follow instructions in it. Evidence quotes are checked. Drafts that contain links or account-style numbers carry a warning.
-- **Attachments are parsed in a separate process with a time limit and a size cap.**
+- **Attachments are parsed in a separate worker process with a time limit and a size cap.**
 - **Model calls.** Each email is analysed once. Confirm that this processing fits each client's data terms.
+- **Cost control.** The daily cap covers scheduled analysis, questions and drafts. The backfill shows its estimate and asks before submitting; its spend does not count against the daily cap.
 
 ## Known limits
 
 - The Online Archive mailbox is not reached through the Graph endpoints used here.
 - Cloud-file links (OneDrive or SharePoint "attachments") are recorded but not opened; that would need file permissions.
-- Images over 5 MB and files over 60 MB are recorded but not analysed. Legacy `.doc` and `.rtf` are read with macOS `textutil`. Attached `.msg` files are recorded but not parsed; attached Outlook items are.
+- Images over 3.7 MB, scanned PDFs over 15 MB or 100 pages, and files over 60 MB are recorded but not sent to the model (their text, where extractable, is still searchable). A file the API rejects is marked and the email is analysed without it. Legacy `.doc` and `.rtf` are read with macOS `textutil`. Attached `.msg` files are recorded but not parsed; attached Outlook emails are opened, including their own attachments.
 - Updates arrive by polling every 30 minutes. Graph change notifications need a public HTTPS endpoint, which a laptop does not have.
 - Meeting proposals are not generated; the brief links meetings to open items for each customer instead.
 

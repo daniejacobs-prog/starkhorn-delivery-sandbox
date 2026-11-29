@@ -111,14 +111,28 @@ def cmd_collect(_a):
 
 
 def cmd_run(a):
-    """The scheduled job: ingest, collect finished batches, analyse new mail within the daily cap, plan."""
+    """The scheduled job: ingest, collect finished batches, analyse recent mail within the daily cap, plan.
+    Each stage is isolated: a failure in one is logged and the others still run."""
     cfg, conn = load_config(), db.connect()
+    stages = [
+        ("ingest", lambda: _ingest(conn, cfg)),
+        ("batches", lambda: analyse.collect_batches(conn, cfg)),
+        ("analysis", lambda: analyse.run_sync(conn, cfg, limit_units=a.limit, recent_days=cfg.run_recent_days)),
+        ("planning", lambda: _plan(conn, cfg)),
+    ]
     with db.single_instance():
-        started = db.now_iso()
-        res = _ingest(conn, cfg)
-        res["batches"] = analyse.collect_batches(conn, cfg)
-        res["analysis"] = analyse.run_sync(conn, cfg, limit_units=a.limit)
-        res["planning"] = _plan(conn, cfg)
+        started, res = db.now_iso(), {}
+        for name, fn in stages:
+            try:
+                res[name] = fn()
+            except SystemExit:
+                raise
+            except Exception as exc:
+                conn.rollback()
+                res[name] = f"failed: {type(exc).__name__}: {exc}"[:300]
+        older = conn.execute(
+            "SELECT COUNT(*) FROM messages WHERE extraction_status = 'pending' AND deleted = 0").fetchone()[0]
+        res["queued_for_backfill_or_next_run"] = older
         db.log_run(conn, "run", started, str(res))
     print(f"{db.now_iso()} {res}", flush=True)
 
@@ -159,7 +173,8 @@ def cmd_status(_a):
           f"duplicates {m['dup'] or 0}, failed {m['failed'] or 0}, awaiting attachments {m['att_pending'] or 0})")
     print("Attachments: " + (", ".join(f"{r['status']} {r['n']}" for r in a) or "none"))
     print("Signals: " + (", ".join(f"{r['status']} {r['n']}" for r in s) or "none"))
-    print(f"Measured spend today: USD {spend:.2f} (cap {cfg.daily_cap_usd})")
+    print(f"Measured spend today on scheduled analysis, questions and drafts: USD {spend:.2f} "
+          f"(cap {cfg.daily_cap_usd}); batch backfill spend is approved separately")
     for f in conn.execute("SELECT path, last_error FROM folders WHERE last_error IS NOT NULL"):
         print(f"  folder error: {f['path']}: {f['last_error']}")
     for r in conn.execute("SELECT kind, finished_at, detail FROM runs ORDER BY id DESC LIMIT 3"):

@@ -75,7 +75,9 @@ def upsert_message(conn: sqlite3.Connection, cfg: Config, folder: dict, m: dict[
     unique_text = _tidy(unique.get("content", "")) if isinstance(unique, dict) else strip_quoted(body)
     customer, source = resolve_customer(cfg, folder, from_addr, to + cc)
     noise = int(is_noise(cfg, from_addr))
-    has_att = int(bool(m.get("hasAttachments")))
+    # Graph reports hasAttachments=false when the only attachments are inline images (pasted
+    # screenshots); the text body still shows them as [cid:...], so those are fetched too.
+    has_att = int(bool(m.get("hasAttachments")) or "[cid:" in body)
     conn.execute(
         """
         INSERT INTO messages (id, folder_id, conversation_id, internet_message_id, subject,
@@ -177,7 +179,8 @@ def sync_folder(conn: sqlite3.Connection, cfg: Config, client, folder: dict) -> 
             conn.commit()
             continue
         full = conn.execute("SELECT full_pass FROM folders WHERE id = ?", (folder["id"],)).fetchone()[0]
-        if full:  # anything in this folder not seen during the full pass no longer exists
+        if full and cfg.backfill_days == 0:  # unseen after a complete full pass: deleted
+            # (with a date window, older mail is outside the pass, not deleted)
             cur = conn.execute(
                 "UPDATE messages SET deleted = 1, updated_at = ? WHERE folder_id = ? AND seen_gen < ? AND deleted = 0",
                 (now_iso(), folder["id"], gen))

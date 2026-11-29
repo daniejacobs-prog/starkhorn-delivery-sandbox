@@ -35,6 +35,9 @@ effort = "medium"
 # Hard ceiling on measured spend per day for the scheduled runs (the historical
 # backfill is run separately, with its own estimate and confirmation).
 daily_cap_usd = 20.0
+# Scheduled runs analyse mail received in the last N days at standard prices.
+# Anything older goes through 'mailindex backfill' at batch (half) prices.
+run_recent_days = 7
 # Published list prices in USD per million tokens. Used for estimates and the cap.
 price_input_per_mtok = 4.00
 price_output_per_mtok = 20.00

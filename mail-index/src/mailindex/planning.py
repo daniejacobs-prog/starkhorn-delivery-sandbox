@@ -23,12 +23,15 @@ OPEN = ("todo", "in_progress", "waiting")
 IMPACT = {"high": 3, "medium": 2, "low": 1}
 
 
+def _weekdays_after(a: date, b: date) -> int:
+    """Weekdays d with a < d <= b (b > a). Constant time."""
+    weeks, extra = divmod((b - a).days, 7)
+    return weeks * 5 + sum(1 for i in range(1, extra + 1) if (a + timedelta(days=i)).weekday() < 5)
+
+
 def _working_days(start: date, end: date) -> int:
-    """Working days from start (exclusive) to end (inclusive); negative if end is past."""
-    if end <= start:
-        return -(sum(1 for i in range(1, (start - end).days + 1)
-                     if (end + timedelta(days=i - 1)).weekday() < 5))
-    return sum(1 for i in range(1, (end - start).days + 1) if (start + timedelta(days=i)).weekday() < 5)
+    """Working days from start to end; zero or negative when end is today or past."""
+    return _weekdays_after(start, end) if end > start else -_weekdays_after(end, start)
 
 
 def deadline_points(due: str | None, today: date) -> int:
@@ -83,7 +86,8 @@ def rescore(conn: sqlite3.Connection, cfg: Config, today: date | None = None) ->
     rows = conn.execute(
         f"""SELECT s.*, m.from_name, m.from_address, m.to_addresses, m.received_at
             FROM signals s LEFT JOIN messages m ON m.id = s.message_id
-            WHERE s.status IN ('todo','in_progress','waiting','logged','archived')"""
+            WHERE s.status IN ('todo','in_progress','waiting','logged')
+               OR (s.status = 'archived' AND s.due_date >= ?)""", (today.isoformat(),)
     ).fetchall()
     for s in rows:
         people = " ".join([s["from_name"] or "", s["from_address"] or "", s["to_addresses"] or "",
@@ -97,8 +101,9 @@ def rescore(conn: sqlite3.Connection, cfg: Config, today: date | None = None) ->
         except ValueError:
             age = 0
         status = s["status"]
-        if status == "archived" and prio == "P1" and s["status_source"] == "auto":
-            status = "waiting" if s["type"] == "waiting_on" else "todo"   # historical but still urgent
+        if (status == "archived" and prio == "P1" and s["status_source"] == "auto"
+                and s["due_date"] and s["due_date"] >= today.isoformat()):
+            status = "waiting" if s["type"] == "waiting_on" else "todo"   # old mail, but a live deadline
         conn.execute("UPDATE signals SET score=?, score_detail=?, priority=?, horizon=?, status=? WHERE id=?",
                      (total, detail, prio, horizon(prio, s, today, age), status, s["id"]))
     conn.commit()
