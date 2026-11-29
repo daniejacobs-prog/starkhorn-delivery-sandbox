@@ -29,13 +29,23 @@ def brief(conn: sqlite3.Connection, cfg: Config, today: date | None = None) -> d
     q = lambda sql, *a: [dict(r) for r in conn.execute(sql, a)]  # noqa: E731
     base = """SELECT s.*, m.subject, m.web_link, m.from_name, m.received_at
               FROM signals s LEFT JOIN messages m ON m.id = s.message_id"""
+    overdue = q(f"{base} WHERE s.status IN {OPEN} AND s.due_date < ? ORDER BY s.due_date", today.isoformat())
+    now = q(f"{base} WHERE s.status IN {OPEN} AND s.horizon = 'now' ORDER BY s.score DESC LIMIT 25")
+    chase = q(f"{base} WHERE s.status IN {OPEN} AND s.escalate = 1 ORDER BY s.score DESC")
+    week = q(f"{base} WHERE s.status IN {OPEN} AND s.due_date BETWEEN ? AND ? ORDER BY s.due_date",
+             today.isoformat(), soon)
+    seen: set[int] = set()
+
+    def only_new(items):   # each item appears in one section only, in this order of urgency
+        out = [i for i in items if i["id"] not in seen]
+        seen.update(i["id"] for i in out)
+        return out
     return {
         "date": today.isoformat(),
-        "now": q(f"{base} WHERE s.status IN {OPEN} AND s.horizon = 'now' ORDER BY s.score DESC LIMIT 25"),
-        "overdue": q(f"{base} WHERE s.status IN {OPEN} AND s.due_date < ? ORDER BY s.due_date", today.isoformat()),
-        "due_this_week": q(f"{base} WHERE s.status IN {OPEN} AND s.due_date BETWEEN ? AND ? ORDER BY s.due_date",
-                           today.isoformat(), soon),
-        "waiting_escalate": q(f"{base} WHERE s.status IN {OPEN} AND s.escalate = 1 ORDER BY s.score DESC"),
+        "overdue": only_new(overdue),
+        "now": only_new(now),
+        "waiting_escalate": only_new(chase),
+        "due_this_week": only_new(week),
         "new_risks": q(f"{base} WHERE s.type IN ('risk','dependency') AND s.created_at >= ? ORDER BY s.score DESC",
                        day_ago),
         "new_decisions": q(f"{base} WHERE s.type = 'decision' AND s.created_at >= ? ORDER BY s.created_at DESC",
@@ -68,8 +78,8 @@ def brief_text(b: dict) -> str:
     item = lambda s: f"- [{s['priority']}] {s['title']} ({s['customer'] or 'Unassigned'}, {s['owner'] or 'owner not stated'}{', due ' + s['due_date'] if s['due_date'] else ''})"  # noqa: E731
     return "\n\n".join([
         f"Intelligence brief, {b['date']}",
-        "Now\n" + lines(b["now"], item),
         "Overdue\n" + lines(b["overdue"], item),
+        "Now\n" + lines(b["now"], item),
         "Due in the next 7 days\n" + lines(b["due_this_week"], item),
         "Waiting on others, gone quiet\n" + lines(b["waiting_escalate"], item),
         "New risks and dependencies (24h)\n" + lines(b["new_risks"], item),

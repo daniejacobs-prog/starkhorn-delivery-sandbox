@@ -108,11 +108,11 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; }
 </nav>
 <div class="bar" id="filters">
   <span id="customers" style="display:contents"></span>
-  <input type="search" id="q" placeholder="Filter items" aria-label="Filter items">
-  <select id="f-type" aria-label="Type"><option value="">All types</option>
+  <input type="search" id="q" placeholder="Filter items" aria-label="Filter items" hidden>
+  <select id="f-type" hidden aria-label="Type"><option value="">All types</option>
     <option value="my_action">My action</option><option value="request">Request</option>
     <option value="waiting_on">Waiting on</option><option value="risk">Risk</option><option value="dependency">Dependency</option></select>
-  <select id="f-priority" aria-label="Priority"><option value="">All priorities</option><option>P1</option><option>P2</option><option>P3</option></select>
+  <select id="f-priority" aria-label="Priority" hidden><option value="">All priorities</option><option>P1</option><option>P2</option><option>P3</option></select>
 </div>
 <main>
   <section id="v-brief"></section>
@@ -135,6 +135,7 @@ th { color: var(--muted); font-weight: 600; font-size: 12px; }
 const TOKEN = {{ token|tojson }};
 const TYPE = {my_action:"My action", request:"Request", waiting_on:"Waiting on", risk:"Risk", dependency:"Dependency",
               decision:"Decision", relationship:"Relationship", opportunity:"Opportunity"};
+const ACTIONABLE = new Set(["my_action","request","waiting_on","risk","dependency"]);
 const REASONS = ["not an action","wrong owner","duplicate","wrong priority","wrong customer","other"];
 let board = [], state = {customer:"", tab:"brief"}, TODAY = new Date().toLocaleDateString("en-CA");
 
@@ -186,7 +187,7 @@ function card(s, draggable) {
   return el("article", {class: "card" + (s.confidence === "low" ? " low" : ""), draggable: draggable ? "true" : null,
       ondragstart: draggable ? e => e.dataTransfer.setData("text/plain", String(s.id)) : null},
     el("div", {class:"top"},
-      el("span", {class:`badge ${s.priority || "P3"}`, text: s.priority || "P3"}),
+      ACTIONABLE.has(s.type) ? el("span", {class:`badge ${s.priority || "P3"}`, text: s.priority || "P3"}) : null,
       el("span", {class:"tag", text: TYPE[s.type] || s.type}),
       s.escalate ? el("span", {class:"tag warn", text:"· chase"}) : null,
       !s.evidence_verified ? el("span", {class:"tag warn", text:"· unverified quote"}) : null,
@@ -258,8 +259,8 @@ async function renderBrief() {
       b.changed.map(c => `${c.customer || "Unassigned"} ${c.new_signals}`).join(" · ")}) : null;
   document.getElementById("v-brief").replaceChildren(
     changed,
-    el("h2", {class:"sec", text:"Now"}), itemList(f(b.now), "Nothing needs you right now."),
     el("h2", {class:"sec", text:"Overdue"}), itemList(f(b.overdue), "Nothing overdue."),
+    el("h2", {class:"sec", text:"Now"}), itemList(f(b.now), "Nothing else needs you right now."),
     el("h2", {class:"sec", text:"Waiting on others, gone quiet"}), itemList(f(b.waiting_escalate), "No chases due."),
     el("h2", {class:"sec", text:"Due in the next 7 days"}), itemList(f(b.due_this_week), "Nothing due this week."),
     el("h2", {class:"sec", text:"Meetings today and tomorrow"}), meetings,
@@ -349,6 +350,7 @@ document.querySelectorAll("nav.tabs button").forEach(b => b.addEventListener("cl
   document.querySelectorAll("nav.tabs button").forEach(x => x.classList.toggle("on", x === b));
   for (const t of ["brief","plan","board","register","ask","review"]) document.getElementById(`v-${t}`).hidden = t !== state.tab;
   document.getElementById("filters").hidden = ["ask","review"].includes(state.tab);
+  for (const id of ["q","f-type","f-priority"]) document.getElementById(id).hidden = !["plan","board"].includes(state.tab);
   reload();
 }));
 ["q","f-type","f-priority"].forEach(id => document.getElementById(id).addEventListener("input", renderBoard));

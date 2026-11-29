@@ -88,7 +88,8 @@ def test_brief_sections(cfg, conn):
          received=date.today().isoformat() + "T08:00:00Z")
     planning.rescore(conn, cfg)
     b = assist.brief(conn, cfg)
-    assert [s["title"] for s in b["due_this_week"]] == ["Send the report"]
+    placed = [s["title"] for k in ("overdue", "now", "waiting_escalate", "due_this_week") for s in b[k]]
+    assert placed == ["Send the report"]          # each item appears in exactly one section
     assert [s["title"] for s in b["new_decisions"]] == ["Approve the budget"]
     assert "Intelligence brief" in assist.brief_text(b)
 
