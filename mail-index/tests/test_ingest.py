@@ -1,10 +1,9 @@
 import io
 
+from conftest import FakeGraph, file_att, msg
 from mailindex import attachments, sync
 from mailindex.classify import is_noise, resolve_customer
 from mailindex.graph import GraphError
-
-from conftest import FakeGraph, file_att, msg
 
 INBOX = {"id": "f-inbox", "displayName": "Inbox", "path": "Inbox"}
 CA = {"id": "f-ca", "displayName": "CA", "path": "Inbox/CA"}
@@ -18,15 +17,19 @@ def delta(f):
 
 # ---------- rules ----------
 
+
 def test_customer_rules(cfg):
     assert resolve_customer(cfg, CA, "bob@clientb.example", []) == ("Client A", "folder")
     assert resolve_customer(cfg, INBOX, "bob@clientb.example", []) == ("Client B", "domain")
-    assert resolve_customer(cfg, INBOX, "alex@consultco.example", ["acc@consultco.example"]) == ("ConsultCo internal", "internal")
+    assert resolve_customer(cfg, INBOX, "alex@consultco.example", ["acc@consultco.example"]) == (
+        "ConsultCo internal",
+        "internal",
+    )
     assert resolve_customer(cfg, INBOX, "pat@prospect.example", []) == (None, "none")
 
 
 def test_noise_rule_off_by_default(cfg):
-    assert not is_noise(cfg, "newsletter@vendor.example")   # every email is analysed unless configured
+    assert not is_noise(cfg, "newsletter@vendor.example")  # every email is analysed unless configured
     cfg.noise_sender_patterns = ["newsletter"]
     assert is_noise(cfg, "newsletter@vendor.example")
 
@@ -40,17 +43,21 @@ def test_strip_quoted_variants():
 
 # ---------- mail sync ----------
 
+
 def test_priority_folders_first_and_excluded_skipped(cfg, conn):
-    pages = {delta(INBOX): {"value": [], "@odata.deltaLink": "di"},
-             delta(CA): {"value": [], "@odata.deltaLink": "dc"}}
+    pages = {delta(INBOX): {"value": [], "@odata.deltaLink": "di"}, delta(CA): {"value": [], "@odata.deltaLink": "dc"}}
     g = FakeGraph([INBOX, JUNK, CA], pages)
     sync.sync_mail(conn, cfg, g, log=quiet)
     assert g.calls == [delta(CA), delta(INBOX)]
 
 
 def test_unique_body_used_and_full_body_kept(cfg, conn):
-    pages = {delta(CA): {"value": [msg("m1", body="New bit.\nFrom: X\nSent: y\nold", unique="New bit.")],
-                         "@odata.deltaLink": "d"}}
+    pages = {
+        delta(CA): {
+            "value": [msg("m1", body="New bit.\nFrom: X\nSent: y\nold", unique="New bit.")],
+            "@odata.deltaLink": "d",
+        }
+    }
     sync.sync_mail(conn, cfg, FakeGraph([CA], pages), log=quiet)
     r = conn.execute("SELECT * FROM messages").fetchone()
     assert r["unique_body"] == "New bit." and "old" in r["body_text"]
@@ -58,13 +65,15 @@ def test_unique_body_used_and_full_body_kept(cfg, conn):
 
 
 def test_interrupted_first_sync_resumes_from_saved_page(cfg, conn):
-    pages = {delta(CA): {"value": [msg("m1")], "@odata.nextLink": "p2"},
-             "p2": [GraphError(502, "bad gateway"), {"value": [msg("m2")], "@odata.deltaLink": "d"}]}
+    pages = {
+        delta(CA): {"value": [msg("m1")], "@odata.nextLink": "p2"},
+        "p2": [GraphError(502, "bad gateway"), {"value": [msg("m2")], "@odata.deltaLink": "d"}],
+    }
     g = FakeGraph([CA, INBOX], {**pages, delta(INBOX): {"value": [], "@odata.deltaLink": "di"}})
     totals = sync.sync_mail(conn, cfg, g, log=quiet)
-    assert totals["failed"] == 1 and totals["folders"] == 1          # Inbox still synced
+    assert totals["failed"] == 1 and totals["folders"] == 1  # Inbox still synced
     assert conn.execute("SELECT page_link FROM folders WHERE id='f-ca'").fetchone()[0] == "p2"
-    sync.sync_mail(conn, cfg, g, log=quiet)                            # resumes at p2, not from scratch
+    sync.sync_mail(conn, cfg, g, log=quiet)  # resumes at p2, not from scratch
     assert g.calls.count(delta(CA)) == 1
     assert conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 2
     f = conn.execute("SELECT delta_link, page_link FROM folders WHERE id='f-ca'").fetchone()
@@ -72,21 +81,41 @@ def test_interrupted_first_sync_resumes_from_saved_page(cfg, conn):
 
 
 def test_move_between_folders_keeps_message(cfg, conn):
-    sync.sync_mail(conn, cfg, FakeGraph([INBOX, CA], {
-        delta(INBOX): {"value": [msg("m1")], "@odata.deltaLink": "di1"},
-        delta(CA): {"value": [], "@odata.deltaLink": "dc1"}}), log=quiet)
-    sync.sync_mail(conn, cfg, FakeGraph([CA, INBOX], {
-        "dc1": {"value": [msg("m1")], "@odata.deltaLink": "dc2"},
-        "di1": {"value": [{"id": "m1", "@removed": {"reason": "deleted"}}], "@odata.deltaLink": "di2"}}), log=quiet)
+    sync.sync_mail(
+        conn,
+        cfg,
+        FakeGraph(
+            [INBOX, CA],
+            {
+                delta(INBOX): {"value": [msg("m1")], "@odata.deltaLink": "di1"},
+                delta(CA): {"value": [], "@odata.deltaLink": "dc1"},
+            },
+        ),
+        log=quiet,
+    )
+    sync.sync_mail(
+        conn,
+        cfg,
+        FakeGraph(
+            [CA, INBOX],
+            {
+                "dc1": {"value": [msg("m1")], "@odata.deltaLink": "dc2"},
+                "di1": {"value": [{"id": "m1", "@removed": {"reason": "deleted"}}], "@odata.deltaLink": "di2"},
+            },
+        ),
+        log=quiet,
+    )
     r = conn.execute("SELECT folder_id, deleted, customer FROM messages WHERE id='m1'").fetchone()
     assert tuple(r) == ("f-ca", 0, "Client A")
 
 
 def test_expired_delta_resyncs_and_marks_missing_as_deleted(cfg, conn):
-    sync.sync_mail(conn, cfg, FakeGraph([CA], {
-        delta(CA): {"value": [msg("m1"), msg("m2")], "@odata.deltaLink": "d1"}}), log=quiet)
-    g = FakeGraph([CA], {"d1": GraphError(410, "syncStateNotFound"),
-                         delta(CA): {"value": [msg("m1")], "@odata.deltaLink": "d2"}})
+    sync.sync_mail(
+        conn, cfg, FakeGraph([CA], {delta(CA): {"value": [msg("m1"), msg("m2")], "@odata.deltaLink": "d1"}}), log=quiet
+    )
+    g = FakeGraph(
+        [CA], {"d1": GraphError(410, "syncStateNotFound"), delta(CA): {"value": [msg("m1")], "@odata.deltaLink": "d2"}}
+    )
     sync.sync_mail(conn, cfg, g, log=quiet)
     gone = dict(conn.execute("SELECT id, deleted FROM messages").fetchall())
     assert gone == {"m1": 0, "m2": 1}
@@ -106,18 +135,26 @@ def test_upsert_refreshes_identity_fields(cfg, conn):
 
 
 def test_calendar_sync(cfg, conn):
-    ev = {"id": "e1", "subject": "Steering group", "start": {"dateTime": "2026-12-01T10:00:00.0000000"},
-          "end": {"dateTime": "2026-12-01T11:00:00.0000000"}, "location": {"displayName": "Teams"},
-          "organizer": {"emailAddress": {"address": "carol@clienta.example"}},
-          "attendees": [{"emailAddress": {"address": "alex@consultco.example"}}], "isCancelled": False}
+    ev = {
+        "id": "e1",
+        "subject": "Steering group",
+        "start": {"dateTime": "2026-12-01T10:00:00.0000000"},
+        "end": {"dateTime": "2026-12-01T11:00:00.0000000"},
+        "location": {"displayName": "Teams"},
+        "organizer": {"emailAddress": {"address": "carol@clienta.example"}},
+        "attendees": [{"emailAddress": {"address": "alex@consultco.example"}}],
+        "isCancelled": False,
+    }
     assert sync.sync_calendar(conn, cfg, FakeGraph([], events=[ev])) == 1
     assert conn.execute("SELECT customer FROM events").fetchone()[0] == "Client A"
 
 
 # ---------- attachments ----------
 
+
 def _xlsx() -> bytes:
     import openpyxl
+
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = "Vulns"
@@ -131,6 +168,7 @@ def _xlsx() -> bytes:
 
 def _docx() -> bytes:
     import docx
+
     d = docx.Document()
     d.add_paragraph("Statement of work: delivery by 15 January.")
     buf = io.BytesIO()
@@ -156,6 +194,7 @@ def test_formats_and_skips(cfg):
 
 def test_scanned_pdf_goes_native(cfg):
     from pypdf import PdfWriter
+
     w = PdfWriter()
     w.add_blank_page(width=200, height=200)
     buf = io.BytesIO()
@@ -172,20 +211,44 @@ def test_ingest_dedupes_by_hash_and_handles_kinds(cfg, conn):
     data = _docx()
     for mid in ("m1", "m2"):
         sync.upsert_message(conn, cfg, CA, msg(mid, attachments=True))
-    g = FakeGraph([CA], attachments={
-        "m1": [file_att("a1", "sow.docx", data), file_att("a2", "logo.png", b"x" * 20000, inline=True),
-               file_att("a5", "screenshot.png", b"y" * 150000, inline=True),
-               {"@odata.type": "#microsoft.graph.itemAttachment", "id": "a3", "name": "Fwd"},
-               {"@odata.type": "#microsoft.graph.referenceAttachment", "id": "a4", "name": "Plan",
-                "sourceUrl": "https://sharepoint.example/plan"}],
-        "m2": [file_att("b1", "copy-of-sow.docx", data)],
-    }, raw={"/me/messages/m1/attachments/a3": {"item": {"subject": "Old", "body": {"content": "Inner text"},
-                                                        "from": {"emailAddress": {"address": "x@y"}}}}})
+    g = FakeGraph(
+        [CA],
+        attachments={
+            "m1": [
+                file_att("a1", "sow.docx", data),
+                file_att("a2", "logo.png", b"x" * 20000, inline=True),
+                file_att("a5", "screenshot.png", b"y" * 150000, inline=True),
+                {"@odata.type": "#microsoft.graph.itemAttachment", "id": "a3", "name": "Fwd"},
+                {
+                    "@odata.type": "#microsoft.graph.referenceAttachment",
+                    "id": "a4",
+                    "name": "Plan",
+                    "sourceUrl": "https://sharepoint.example/plan",
+                },
+            ],
+            "m2": [file_att("b1", "copy-of-sow.docx", data)],
+        },
+        raw={
+            "/me/messages/m1/attachments/a3": {
+                "item": {
+                    "subject": "Old",
+                    "body": {"content": "Inner text"},
+                    "from": {"emailAddress": {"address": "x@y"}},
+                }
+            }
+        },
+    )
     stats = attachments.ingest_pending(conn, cfg, g, log=quiet, isolate=False)
     assert stats == {"messages": 2, "attachments": 6, "errors": 0}
     st = dict(conn.execute("SELECT id, status FROM attachments").fetchall())
-    assert st == {"a1": "extracted", "a2": "skipped_inline", "a5": "native", "a3": "extracted",
-                  "a4": "reference_link", "b1": "extracted"}
+    assert st == {
+        "a1": "extracted",
+        "a2": "skipped_inline",
+        "a5": "native",
+        "a3": "extracted",
+        "a4": "reference_link",
+        "b1": "extracted",
+    }
     shas = {r[0] for r in conn.execute("SELECT sha256 FROM attachments WHERE id IN ('a1','b1')")}
     assert len(shas) == 1
     hits = conn.execute("SELECT COUNT(*) FROM search WHERE search MATCH 'statement'").fetchone()[0]
@@ -194,11 +257,12 @@ def test_ingest_dedupes_by_hash_and_handles_kinds(cfg, conn):
 
 def test_attachment_failures_retry_then_give_up(cfg, conn):
     sync.upsert_message(conn, cfg, CA, msg("m1", attachments=True))
-    conn.commit()   # sync commits each page before attachments are fetched
+    conn.commit()  # sync commits each page before attachments are fetched
 
     class Broken(FakeGraph):
         def paged(self, url, params=None):
             raise GraphError(500, "boom")
+
     for _ in range(3):
         attachments.ingest_pending(conn, cfg, Broken([CA]), log=quiet, isolate=False)
     r = conn.execute("SELECT attachments_status, att_attempts FROM messages").fetchone()

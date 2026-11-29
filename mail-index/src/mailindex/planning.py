@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import sqlite3
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 from .config import Config
 from .db import now_iso
@@ -43,7 +43,7 @@ def deadline_points(due: str | None, today: date) -> int:
         return 0
     wd = _working_days(today, d)
     if wd <= 2:
-        return 3          # overdue or within two working days
+        return 3  # overdue or within two working days
     if wd <= 5:
         return 2
     if wd <= 20:
@@ -65,7 +65,9 @@ def score(cfg: Config, s: sqlite3.Row | dict, people: str, today: date) -> tuple
     stake = stakeholder_points(cfg, s["customer"], people)
     blocked = 1 if (s["blocked_by"] or "").strip() and not s["owner_is_me"] else 0
     total = impact + deadline + stake - blocked
-    detail = f"impact {impact} + deadline {deadline} + stakeholder {stake}" + (f" - blocked {blocked}" if blocked else "")
+    detail = f"impact {impact} + deadline {deadline} + stakeholder {stake}" + (
+        f" - blocked {blocked}" if blocked else ""
+    )
     prio = "P1" if total >= 7 else "P2" if total >= 5 else "P3"
     return total, detail, prio
 
@@ -82,16 +84,24 @@ def horizon(prio: str, s, today: date, age_days: float) -> str:
 
 def rescore(conn: sqlite3.Connection, cfg: Config, today: date | None = None) -> int:
     today = today or date.today()
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     rows = conn.execute(
-        f"""SELECT s.*, m.from_name, m.from_address, m.to_addresses, m.received_at
+        """SELECT s.*, m.from_name, m.from_address, m.to_addresses, m.received_at
             FROM signals s LEFT JOIN messages m ON m.id = s.message_id
             WHERE s.status IN ('todo','in_progress','waiting','logged')
-               OR (s.status = 'archived' AND s.due_date >= ?)""", (today.isoformat(),)
+               OR (s.status = 'archived' AND s.due_date >= ?)""",
+        (today.isoformat(),),
     ).fetchall()
     for s in rows:
-        people = " ".join([s["from_name"] or "", s["from_address"] or "", s["to_addresses"] or "",
-                           s["owner"] or "", s["counterparty"] or ""])
+        people = " ".join(
+            [
+                s["from_name"] or "",
+                s["from_address"] or "",
+                s["to_addresses"] or "",
+                s["owner"] or "",
+                s["counterparty"] or "",
+            ]
+        )
         total, detail, prio = score(cfg, s, people, today)
         if s["priority_override"]:
             prio = s["priority_override"]
@@ -101,19 +111,31 @@ def rescore(conn: sqlite3.Connection, cfg: Config, today: date | None = None) ->
         except ValueError:
             age = 0
         status = s["status"]
-        if (status == "archived" and prio == "P1" and s["status_source"] == "auto"
-                and s["due_date"] and s["due_date"] >= today.isoformat()):
-            status = "waiting" if s["type"] == "waiting_on" else "todo"   # old mail, but a live deadline
-        conn.execute("UPDATE signals SET score=?, score_detail=?, priority=?, horizon=?, status=? WHERE id=?",
-                     (total, detail, prio, horizon(prio, s, today, age), status, s["id"]))
+        if (
+            status == "archived"
+            and prio == "P1"
+            and s["status_source"] == "auto"
+            and s["due_date"]
+            and s["due_date"] >= today.isoformat()
+        ):
+            status = "waiting" if s["type"] == "waiting_on" else "todo"  # old mail, but a live deadline
+        conn.execute(
+            "UPDATE signals SET score=?, score_detail=?, priority=?, horizon=?, status=? WHERE id=?",
+            (total, detail, prio, horizon(prio, s, today, age), status, s["id"]),
+        )
     conn.commit()
     return len(rows)
 
 
 def _later_from_others(conn, conversation_id: str, after: str) -> bool:
-    return conn.execute(
-        """SELECT 1 FROM messages WHERE conversation_id = ? AND is_from_me = 0 AND deleted = 0
-           AND COALESCE(sent_at, received_at) > ? LIMIT 1""", (conversation_id, after)).fetchone() is not None
+    return (
+        conn.execute(
+            """SELECT 1 FROM messages WHERE conversation_id = ? AND is_from_me = 0 AND deleted = 0
+           AND COALESCE(sent_at, received_at) > ? LIMIT 1""",
+            (conversation_id, after),
+        ).fetchone()
+        is not None
+    )
 
 
 def follow_up(conn: sqlite3.Connection, cfg: Config) -> dict:
@@ -132,20 +154,24 @@ def follow_up(conn: sqlite3.Connection, cfg: Config) -> dict:
                 """SELECT sent_at, subject, to_addresses, cc_addresses FROM messages
                    WHERE conversation_id = ? AND is_from_me = 1 AND deleted = 0
                      AND COALESCE(sent_at, received_at) > ? ORDER BY sent_at""",
-                    (r["conversation_id"], r["received_at"])):
-                recipients = {a.lower() for a in json.loads(reply["to_addresses"] or "[]")
-                              + json.loads(reply["cc_addresses"] or "[]")}
+                (r["conversation_id"], r["received_at"]),
+            ):
+                recipients = {
+                    a.lower()
+                    for a in json.loads(reply["to_addresses"] or "[]") + json.loads(reply["cc_addresses"] or "[]")
+                }
                 subj = (reply["subject"] or "").lower()
                 if (r["from_address"] or "").lower() in recipients and not subj.startswith(("fw", "fwd")):
-                    conn.execute("UPDATE signals SET status='done', done_reason=?, done_at=?, updated_at=? WHERE id=?",
-                                 (f"Auto-closed: you replied on {(reply['sent_at'] or '')[:10]}",
-                                  now_iso(), now_iso(), r["id"]))
+                    conn.execute(
+                        "UPDATE signals SET status='done', done_reason=?, done_at=?, updated_at=? WHERE id=?",
+                        (f"Auto-closed: you replied on {(reply['sent_at'] or '')[:10]}", now_iso(), now_iso(), r["id"]),
+                    )
                     closed += 1
                     break
         elif r["type"] == "waiting_on":
             since = r["received_at"] or r["created_at"]
             try:
-                age = (datetime.now(timezone.utc) - datetime.fromisoformat(since.replace("Z", "+00:00"))).days
+                age = (datetime.now(UTC) - datetime.fromisoformat(since.replace("Z", "+00:00"))).days
             except ValueError:
                 age = 0
             overdue = bool(r["due_date"]) and r["due_date"] < date.today().isoformat()

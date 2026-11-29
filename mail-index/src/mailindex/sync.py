@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .classify import is_noise, resolve_customer
@@ -20,11 +20,24 @@ from .config import Config
 from .db import index_text, now_iso
 from .graph import GraphError
 
-SELECT = ",".join([
-    "id", "subject", "from", "toRecipients", "ccRecipients", "receivedDateTime",
-    "sentDateTime", "body", "uniqueBody", "conversationId", "internetMessageId", "webLink",
-    "hasAttachments", "importance",
-])
+SELECT = ",".join(
+    [
+        "id",
+        "subject",
+        "from",
+        "toRecipients",
+        "ccRecipients",
+        "receivedDateTime",
+        "sentDateTime",
+        "body",
+        "uniqueBody",
+        "conversationId",
+        "internetMessageId",
+        "webLink",
+        "hasAttachments",
+        "importance",
+    ]
+)
 
 # Lines that start quoted history in Outlook, Gmail and Apple Mail replies.
 _QUOTE_START = re.compile(
@@ -65,8 +78,7 @@ def _excluded(cfg: Config, folder: dict) -> bool:
     return any(part.lower() in names for part in folder["path"].split("/"))
 
 
-def upsert_message(conn: sqlite3.Connection, cfg: Config, folder: dict, m: dict[str, Any],
-                   generation: int = 0) -> None:
+def upsert_message(conn: sqlite3.Connection, cfg: Config, folder: dict, m: dict[str, Any], generation: int = 0) -> None:
     from_addr, from_name = _addr(m.get("from"))
     to = [_addr(r)[0] for r in m.get("toRecipients") or []]
     cc = [_addr(r)[0] for r in m.get("ccRecipients") or []]
@@ -104,17 +116,42 @@ def upsert_message(conn: sqlite3.Connection, cfg: Config, folder: dict, m: dict[
             updated_at=excluded.updated_at
         """,
         (
-            m["id"], folder["id"], m.get("conversationId"), m.get("internetMessageId"),
-            m.get("subject") or "", from_addr, from_name, json.dumps(to), json.dumps(cc),
-            m.get("receivedDateTime"), m.get("sentDateTime"), body, unique_text,
-            m.get("webLink"), has_att, "pending" if has_att else "none", m.get("importance"),
-            int(from_addr.lower() in cfg.my_addresses_lower), int(is_priority_folder(cfg, folder)),
-            noise, generation, customer, source, "Notification" if noise else None,
-            "noise" if noise else "pending", now_iso(),
+            m["id"],
+            folder["id"],
+            m.get("conversationId"),
+            m.get("internetMessageId"),
+            m.get("subject") or "",
+            from_addr,
+            from_name,
+            json.dumps(to),
+            json.dumps(cc),
+            m.get("receivedDateTime"),
+            m.get("sentDateTime"),
+            body,
+            unique_text,
+            m.get("webLink"),
+            has_att,
+            "pending" if has_att else "none",
+            m.get("importance"),
+            int(from_addr.lower() in cfg.my_addresses_lower),
+            int(is_priority_folder(cfg, folder)),
+            noise,
+            generation,
+            customer,
+            source,
+            "Notification" if noise else None,
+            "noise" if noise else "pending",
+            now_iso(),
         ),
     )
-    index_text(conn, "message", m["id"], m["id"], m.get("subject") or "",
-               f"{from_name} {from_addr} {' '.join(to + cc)}\n{body}")
+    index_text(
+        conn,
+        "message",
+        m["id"],
+        m["id"],
+        m.get("subject") or "",
+        f"{from_name} {from_addr} {' '.join(to + cc)}\n{body}",
+    )
 
 
 def _save_folder(conn, folder, **fields) -> None:
@@ -135,7 +172,7 @@ def _start_full_pass(conn, cfg: Config, folder: dict) -> tuple[str, dict | None,
     conn.commit()
     params = {"$select": SELECT}
     if cfg.backfill_days > 0:
-        since = datetime.now(timezone.utc) - timedelta(days=cfg.backfill_days)
+        since = datetime.now(UTC) - timedelta(days=cfg.backfill_days)
         params["$filter"] = f"receivedDateTime ge {since.strftime('%Y-%m-%dT%H:%M:%SZ')}"
     return f"/me/mailFolders/{folder['id']}/messages/delta", params, gen
 
@@ -146,9 +183,9 @@ def sync_folder(conn: sqlite3.Connection, cfg: Config, client, folder: dict) -> 
     counts = {"upserted": 0, "removed": 0}
     gen = row["generation"] or 0
     if row["page_link"]:
-        url, params = row["page_link"], None          # resume an interrupted pass
+        url, params = row["page_link"], None  # resume an interrupted pass
     elif row["delta_link"]:
-        url, params = row["delta_link"], None         # incremental
+        url, params = row["delta_link"], None  # incremental
     else:
         url, params, gen = _start_full_pass(conn, cfg, folder)
 
@@ -168,7 +205,8 @@ def sync_folder(conn: sqlite3.Connection, cfg: Config, client, folder: dict) -> 
             if "@removed" in m:
                 cur = conn.execute(
                     "UPDATE messages SET deleted = 1, updated_at = ? WHERE id = ? AND folder_id = ?",
-                    (now_iso(), m["id"], folder["id"]))
+                    (now_iso(), m["id"], folder["id"]),
+                )
                 counts["removed"] += cur.rowcount
             else:
                 upsert_message(conn, cfg, folder, m, gen)
@@ -183,10 +221,18 @@ def sync_folder(conn: sqlite3.Connection, cfg: Config, client, folder: dict) -> 
             # (with a date window, older mail is outside the pass, not deleted)
             cur = conn.execute(
                 "UPDATE messages SET deleted = 1, updated_at = ? WHERE folder_id = ? AND seen_gen < ? AND deleted = 0",
-                (now_iso(), folder["id"], gen))
+                (now_iso(), folder["id"], gen),
+            )
             counts["removed"] += cur.rowcount
-        _save_folder(conn, folder, delta_link=page.get("@odata.deltaLink"), page_link=None,
-                     full_pass=0, last_sync=now_iso(), last_error=None)
+        _save_folder(
+            conn,
+            folder,
+            delta_link=page.get("@odata.deltaLink"),
+            page_link=None,
+            full_pass=0,
+            last_sync=now_iso(),
+            last_error=None,
+        )
         conn.commit()
         return counts
 
@@ -195,7 +241,7 @@ def sync_mail(conn: sqlite3.Connection, cfg: Config, client, log=print) -> dict[
     totals = {"folders": 0, "upserted": 0, "removed": 0, "failed": 0}
     listed = client.list_folders()
     folders = [f for f in listed if not _excluded(cfg, f)]
-    folders.sort(key=lambda f: not is_priority_folder(cfg, f))   # priority folders first
+    folders.sort(key=lambda f: not is_priority_folder(cfg, f))  # priority folders first
 
     # Folders that no longer exist (or are now excluded): their mail is gone from the index.
     keep = {f["id"] for f in folders}
@@ -224,7 +270,7 @@ def sync_mail(conn: sqlite3.Connection, cfg: Config, client, log=print) -> dict[
 
 
 def sync_calendar(conn: sqlite3.Connection, cfg: Config, client) -> int:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     start = (now - timedelta(days=cfg.calendar_days_back)).strftime("%Y-%m-%dT%H:%M:%SZ")
     end = (now + timedelta(days=cfg.calendar_days_ahead)).strftime("%Y-%m-%dT%H:%M:%SZ")
     events = client.calendar_view(start, end)
@@ -236,10 +282,18 @@ def sync_calendar(conn: sqlite3.Connection, cfg: Config, client) -> int:
         conn.execute(
             """INSERT OR REPLACE INTO events(id, subject, start_at, end_at, location, organizer,
                    attendees, customer, web_link, is_cancelled) VALUES (?,?,?,?,?,?,?,?,?,?)""",
-            (e["id"], e.get("subject"), (e.get("start") or {}).get("dateTime"),
-             (e.get("end") or {}).get("dateTime"), (e.get("location") or {}).get("displayName"),
-             organizer, json.dumps(attendees), customer, e.get("webLink"),
-             int(bool(e.get("isCancelled")))),
+            (
+                e["id"],
+                e.get("subject"),
+                (e.get("start") or {}).get("dateTime"),
+                (e.get("end") or {}).get("dateTime"),
+                (e.get("location") or {}).get("displayName"),
+                organizer,
+                json.dumps(attendees),
+                customer,
+                e.get("webLink"),
+                int(bool(e.get("isCancelled"))),
+            ),
         )
     conn.commit()
     return len(events)

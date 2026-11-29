@@ -16,8 +16,11 @@ from pathlib import Path
 from . import analyse, assist, attachments, db, graph, planning, sync
 from .config import data_dir, load_config, write_example_config
 
-LABELS = {"run": "uk.co.starkhorn.mailindex.run", "web": "uk.co.starkhorn.mailindex.web",
-          "brief": "uk.co.starkhorn.mailindex.brief"}
+LABELS = {
+    "run": "uk.co.starkhorn.mailindex.run",
+    "web": "uk.co.starkhorn.mailindex.web",
+    "brief": "uk.co.starkhorn.mailindex.brief",
+}
 
 
 def _client(cfg):
@@ -69,13 +72,15 @@ def cmd_analyse(a):
         analyse.prepare(conn)
         units = analyse.build_units(conn, cfg, limit=a.limit)
         est = analyse.estimate(conn, cfg, units)
-        print(f"{est['emails']} emails in {est['requests']} requests. Estimated {est['input_tokens']:,} input and "
-              f"{est['output_tokens']:,} output tokens: about USD {est['usd_standard']} ({est['basis']}).")
+        print(
+            f"{est['emails']} emails in {est['requests']} requests. Estimated {est['input_tokens']:,} input and "
+            f"{est['output_tokens']:,} output tokens: about USD {est['usd_standard']} ({est['basis']})."
+        )
         if a.dry_run or not units:
             return
-        if not a.yes and est["usd_standard"] > a.confirm_over and sys.stdin.isatty():
-            if input(f"Proceed (above USD {a.confirm_over})? [y/N] ").strip().lower() != "y":
-                return
+        needs_ok = not a.yes and est["usd_standard"] > a.confirm_over and sys.stdin.isatty()
+        if needs_ok and input(f"Proceed (above USD {a.confirm_over})? [y/N] ").strip().lower() != "y":
+            return
         started = db.now_iso()
         stats = analyse.run_sync(conn, cfg, limit_units=a.limit, respect_cap=False)
         stats["planning"] = _plan(conn, cfg)
@@ -89,17 +94,23 @@ def cmd_backfill(a):
         analyse.prepare(conn)
         units = analyse.build_units(conn, cfg, for_batch=True)
         est = analyse.estimate(conn, cfg, units)
-        print(f"Backfill: {est['emails']} emails in {est['requests']} requests. Estimated about USD {est['usd_batch']} "
-              f"at batch prices (USD {est['usd_standard']} at standard prices). Basis: {est['basis']}.")
+        print(
+            f"Backfill: {est['emails']} emails in {est['requests']} requests. Estimated about USD {est['usd_batch']} "
+            f"at batch prices (USD {est['usd_standard']} at standard prices). Basis: {est['basis']}."
+        )
         if a.dry_run or not units:
             return
-        if not a.yes:
-            if not sys.stdin.isatty() or input("Submit to the Message Batches API? [y/N] ").strip().lower() != "y":
-                print("Cancelled.")
-                return
+        confirmed = a.yes or (
+            sys.stdin.isatty() and input("Submit to the Message Batches API? [y/N] ").strip().lower() == "y"
+        )
+        if not confirmed:
+            print("Cancelled.")
+            return
         ids = analyse.submit_batches(conn, cfg)
-    print(f"Submitted {len(ids)} batch(es). Results are collected automatically by 'mailindex run' "
-          "(most batches finish within an hour; the limit is 24 hours).")
+    print(
+        f"Submitted {len(ids)} batch(es). Results are collected automatically by 'mailindex run' "
+        "(most batches finish within an hour; the limit is 24 hours)."
+    )
 
 
 def cmd_collect(_a):
@@ -121,7 +132,8 @@ def cmd_run(a):
         ("planning", lambda: _plan(conn, cfg)),
     ]
     with db.single_instance():
-        started, res = db.now_iso(), {}
+        started = db.now_iso()
+        res: dict[str, object] = {}
         for name, fn in stages:
             try:
                 res[name] = fn()
@@ -131,7 +143,8 @@ def cmd_run(a):
                 conn.rollback()
                 res[name] = f"failed: {type(exc).__name__}: {exc}"[:300]
         older = conn.execute(
-            "SELECT COUNT(*) FROM messages WHERE extraction_status = 'pending' AND deleted = 0").fetchone()[0]
+            "SELECT COUNT(*) FROM messages WHERE extraction_status = 'pending' AND deleted = 0"
+        ).fetchone()[0]
         res["queued_for_backfill_or_next_run"] = older
         db.log_run(conn, "run", started, str(res))
     print(f"{db.now_iso()} {res}", flush=True)
@@ -143,17 +156,20 @@ def cmd_brief(a):
     print(assist.brief_text(b))
     if a.notify and sys.platform == "darwin":
         msg = f"{len(b['now'])} now, {len(b['overdue'])} overdue, {len(b['waiting_escalate'])} to chase"
-        subprocess.run(["osascript", "-e", f'display notification "{msg}" with title "Mail intelligence brief"'],
-                       check=False)
+        subprocess.run(
+            ["osascript", "-e", f'display notification "{msg}" with title "Mail intelligence brief"'], check=False
+        )
 
 
 def cmd_serve(_a):
     from . import web
+
     web.serve(load_config())
 
 
 def cmd_open(_a):
     from .web import dashboard_token
+
     cfg = load_config()
     webbrowser.open(f"http://127.0.0.1:{cfg.port}/login?t={dashboard_token()}")
 
@@ -164,17 +180,22 @@ def cmd_status(_a):
         """SELECT COUNT(*) total, SUM(extraction_status='done') done, SUM(extraction_status='pending') pending,
                   SUM(extraction_status='batched') batched, SUM(extraction_status='duplicate') dup,
                   SUM(extraction_status IN ('error','refused')) failed,
-                  SUM(attachments_status='pending') att_pending FROM messages WHERE deleted=0""").fetchone()
+                  SUM(attachments_status='pending') att_pending FROM messages WHERE deleted=0"""
+    ).fetchone()
     a = conn.execute("SELECT status, COUNT(*) n FROM attachments GROUP BY status ORDER BY n DESC").fetchall()
     s = conn.execute("SELECT status, COUNT(*) n FROM signals GROUP BY status ORDER BY n DESC").fetchall()
     cfg = load_config()
     spend = db.spend_today_usd(conn, cfg.price_input_per_mtok, cfg.price_output_per_mtok)
-    print(f"Emails: {m['total']} (analysed {m['done'] or 0}, queued {m['pending'] or 0}, in batches {m['batched'] or 0}, "
-          f"duplicates {m['dup'] or 0}, failed {m['failed'] or 0}, awaiting attachments {m['att_pending'] or 0})")
+    print(
+        f"Emails: {m['total']} (analysed {m['done'] or 0}, queued {m['pending'] or 0}, in batches {m['batched'] or 0}, "
+        f"duplicates {m['dup'] or 0}, failed {m['failed'] or 0}, awaiting attachments {m['att_pending'] or 0})"
+    )
     print("Attachments: " + (", ".join(f"{r['status']} {r['n']}" for r in a) or "none"))
     print("Signals: " + (", ".join(f"{r['status']} {r['n']}" for r in s) or "none"))
-    print(f"Measured spend today on scheduled analysis, questions and drafts: USD {spend:.2f} "
-          f"(cap {cfg.daily_cap_usd}); batch backfill spend is approved separately")
+    print(
+        f"Measured spend today on scheduled analysis, questions and drafts: USD {spend:.2f} "
+        f"(cap {cfg.daily_cap_usd}); batch backfill spend is approved separately"
+    )
     for f in conn.execute("SELECT path, last_error FROM folders WHERE last_error IS NOT NULL"):
         print(f"  folder error: {f['path']}: {f['last_error']}")
     for r in conn.execute("SELECT kind, finished_at, detail FROM runs ORDER BY id DESC LIMIT 3"):
@@ -192,8 +213,10 @@ def cmd_install_launchd(a):
     jobs = {
         "run": {"ProgramArguments": [exe, "run"], "StartInterval": a.interval_minutes * 60, "RunAtLoad": True},
         "web": {"ProgramArguments": [exe, "serve"], "KeepAlive": True, "RunAtLoad": True},
-        "brief": {"ProgramArguments": [exe, "brief", "--notify"],
-                  "StartCalendarInterval": [{"Weekday": d, "Hour": 7, "Minute": 40} for d in range(1, 6)]},
+        "brief": {
+            "ProgramArguments": [exe, "brief", "--notify"],
+            "StartCalendarInterval": [{"Weekday": d, "Hour": 7, "Minute": 40} for d in range(1, 6)],
+        },
     }
     uid = subprocess.run(["id", "-u"], capture_output=True, text=True).stdout.strip()
     for name, spec in jobs.items():
@@ -210,8 +233,9 @@ def cmd_install_launchd(a):
 
 
 def main(argv: list[str] | None = None) -> None:
-    p = argparse.ArgumentParser(prog="mailindex", description=__doc__,
-                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    p = argparse.ArgumentParser(
+        prog="mailindex", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="create the data folder and config").set_defaults(fn=cmd_init)
     sub.add_parser("login", help="sign in to Microsoft 365 (device code)").set_defaults(fn=cmd_login)

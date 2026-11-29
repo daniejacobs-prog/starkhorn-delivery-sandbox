@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -24,10 +25,8 @@ def data_dir() -> Path:
     else:
         path = Path.home() / ".mailindex"
     path.mkdir(parents=True, exist_ok=True)
-    try:
+    with contextlib.suppress(OSError):
         path.chmod(0o700)
-    except OSError:
-        pass
     return path
 
 
@@ -36,7 +35,7 @@ class Customer:
     name: str
     folders: list[str] = field(default_factory=list)
     domains: list[str] = field(default_factory=list)
-    weight: int = 1          # stakeholder importance in the priority score (0 to 2)
+    weight: int = 1  # stakeholder importance in the priority score (0 to 2)
 
 
 @dataclass
@@ -52,7 +51,7 @@ class Config:
     my_addresses: list[str] = field(default_factory=list)
     internal_name: str = "Internal"
     internal_domains: list[str] = field(default_factory=list)
-    key_people: list[str] = field(default_factory=list)   # names or addresses that add stakeholder weight
+    key_people: list[str] = field(default_factory=list)  # names or addresses that add stakeholder weight
     model: str = "claude-opus-5-5"
     effort: str = "medium"
     max_chars_per_email: int = 20000
@@ -138,9 +137,12 @@ def load_config(path: Path | None = None) -> Config:
         noise_sender_patterns=[p.lower() for p in noise.get("sender_patterns", [])],
         keep_sender_patterns=[p.lower() for p in noise.get("keep_sender_patterns", [])],
         customers=[
-            Customer(name=c["name"], folders=list(c.get("folders", [])),
-                     domains=[x.lower() for x in c.get("domains", [])],
-                     weight=int(c.get("weight", 1)))
+            Customer(
+                name=c["name"],
+                folders=list(c.get("folders", [])),
+                domains=[x.lower() for x in c.get("domains", [])],
+                weight=int(c.get("weight", 1)),
+            )
             for c in raw.get("customers", [])
         ],
     )
@@ -156,7 +158,10 @@ def anthropic_api_key() -> str | None:
         try:
             out = subprocess.run(
                 ["security", "find-generic-password", "-s", KEYCHAIN_SERVICE, "-w"],
-                capture_output=True, text=True, check=False, timeout=10,
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10,
             )
             if out.returncode == 0 and out.stdout.strip():
                 return out.stdout.strip()

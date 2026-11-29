@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import hmac
 import secrets
-from datetime import date, datetime, timedelta, timezone
+import sqlite3
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, cast
 
 from flask import Flask, abort, g, jsonify, redirect, render_template, request
 
@@ -36,17 +38,19 @@ def create_app(cfg: Config, conn=None, port: int | None = None, client_factory=N
     token = dashboard_token()
     port = port or cfg.port
     allowed_hosts = {f"127.0.0.1:{port}", f"localhost:{port}"}
-    client = (client_factory or (lambda: None))
+    client = client_factory or (lambda: None)
 
     class _DB:
         """One SQLite connection per request (the server is multi-threaded); tests may inject one."""
+
         def __getattr__(self, name):
             if conn is not None:
                 return getattr(conn, name)
             if "db" not in g:
                 g.db = connect()
             return getattr(g.db, name)
-    db = _DB()
+
+    db = cast(sqlite3.Connection, _DB())  # behaves as a connection; see _DB
 
     @app.teardown_appcontext
     def _close(_exc):
@@ -70,9 +74,11 @@ def create_app(cfg: Config, conn=None, port: int | None = None, client_factory=N
         resp.headers["X-Frame-Options"] = "DENY"
         resp.headers["Referrer-Policy"] = "no-referrer"
         resp.headers["Cache-Control"] = "no-store"
-        resp.headers["Content-Security-Policy"] = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
-                                                   "style-src 'self' 'unsafe-inline'; connect-src 'self'; "
-                                                   "img-src 'self' data:; frame-ancestors 'none'")
+        resp.headers["Content-Security-Policy"] = (
+            "default-src 'self'; script-src 'self' 'unsafe-inline'; "
+            "style-src 'self' 'unsafe-inline'; connect-src 'self'; "
+            "img-src 'self' data:; frame-ancestors 'none'"
+        )
         return resp
 
     @app.get("/login")
@@ -94,17 +100,24 @@ def create_app(cfg: Config, conn=None, port: int | None = None, client_factory=N
 
     @app.get("/api/board")
     def board():
-        since = (datetime.now(timezone.utc) - timedelta(days=14)).isoformat()
-        return jsonify(rows(f"""{SIGNAL_SELECT}
+        since = (datetime.now(UTC) - timedelta(days=14)).isoformat()
+        return jsonify(
+            rows(
+                f"""{SIGNAL_SELECT}
             WHERE s.status IN {OPEN} OR (s.status = 'done' AND s.updated_at >= ?)
             ORDER BY CASE s.priority WHEN 'P1' THEN 1 WHEN 'P2' THEN 2 ELSE 3 END,
-                     s.score DESC, COALESCE(s.due_date, '9999-12-31')""", since))
+                     s.score DESC, COALESCE(s.due_date, '9999-12-31')""",
+                since,
+            )
+        )
 
     @app.get("/api/register")
     def register():
-        return jsonify(rows(f"""{SIGNAL_SELECT}
+        return jsonify(
+            rows(f"""{SIGNAL_SELECT}
             WHERE s.type IN ('decision','relationship','opportunity') AND s.status != 'rejected'
-            ORDER BY m.received_at DESC LIMIT 1000"""))
+            ORDER BY m.received_at DESC LIMIT 1000""")
+        )
 
     @app.get("/api/brief")
     def brief():
@@ -121,26 +134,33 @@ def create_app(cfg: Config, conn=None, port: int | None = None, client_factory=N
     @app.get("/api/summary")
     def summary():
         today = date.today().isoformat()
-        open_rows = rows(f"SELECT customer, priority, due_date, status, horizon, escalate FROM signals WHERE status IN {OPEN}")
+        open_rows = rows(
+            f"SELECT customer, priority, due_date, status, horizon, escalate FROM signals WHERE status IN {OPEN}"
+        )
         mail = db.execute(
             """SELECT COUNT(*) AS total, SUM(extraction_status IN ('pending','batched')) AS pending,
                       SUM(extraction_status = 'done') AS analysed,
                       SUM(extraction_status IN ('error','refused')) AS failed,
                       (SELECT COUNT(*) FROM attachments) AS attachments
-               FROM messages WHERE deleted = 0 AND extraction_status != 'duplicate'""").fetchone()
+               FROM messages WHERE deleted = 0 AND extraction_status != 'duplicate'"""
+        ).fetchone()
         last = db.execute("SELECT finished_at FROM runs ORDER BY id DESC LIMIT 1").fetchone()
         by_customer: dict[str, int] = {}
         for r in open_rows:
             by_customer[r["customer"] or "Unassigned"] = by_customer.get(r["customer"] or "Unassigned", 0) + 1
-        return jsonify({
-            "open": len(open_rows),
-            "p1": sum(r["priority"] == "P1" for r in open_rows),
-            "overdue": sum(bool(r["due_date"]) and r["due_date"] < today for r in open_rows),
-            "now": sum(r["horizon"] == "now" for r in open_rows),
-            "escalate": sum(bool(r["escalate"]) for r in open_rows),
-            "by_customer": dict(sorted(by_customer.items(), key=lambda kv: -kv[1])),
-            "mail": dict(mail), "last_run": last["finished_at"] if last else None, "today": today,
-        })
+        return jsonify(
+            {
+                "open": len(open_rows),
+                "p1": sum(r["priority"] == "P1" for r in open_rows),
+                "overdue": sum(bool(r["due_date"]) and r["due_date"] < today for r in open_rows),
+                "now": sum(r["horizon"] == "now" for r in open_rows),
+                "escalate": sum(bool(r["escalate"]) for r in open_rows),
+                "by_customer": dict(sorted(by_customer.items(), key=lambda kv: -kv[1])),
+                "mail": dict(mail),
+                "last_run": last["finished_at"] if last else None,
+                "today": today,
+            }
+        )
 
     def _body() -> dict:
         body = request.get_json(silent=True)
@@ -154,13 +174,18 @@ def create_app(cfg: Config, conn=None, port: int | None = None, client_factory=N
 
     @app.patch("/api/signals/<int:sid>")
     def update(sid: int):
-        body, fields = _body(), {}
+        body = _body()
+        fields: dict[str, Any] = {}
         _exists(sid)
         if "status" in body:
             if body["status"] not in STATUSES:
                 abort(400)
-            fields.update(status=body["status"], status_source="user",
-                          done_at=now_iso() if body["status"] == "done" else None, done_reason=None)
+            fields.update(
+                status=body["status"],
+                status_source="user",
+                done_at=now_iso() if body["status"] == "done" else None,
+                done_reason=None,
+            )
         if "priority" in body:
             if body["priority"] not in ("P1", "P2", "P3", None):
                 abort(400)
@@ -197,8 +222,10 @@ def create_app(cfg: Config, conn=None, port: int | None = None, client_factory=N
         if action == "rejected":
             if reason not in REJECT_REASONS:
                 abort(400)
-            db.execute("UPDATE signals SET status = 'rejected', status_source = 'user', updated_at = ? WHERE id = ?",
-                       (now_iso(), sid))
+            db.execute(
+                "UPDATE signals SET status = 'rejected', status_source = 'user', updated_at = ? WHERE id = ?",
+                (now_iso(), sid),
+            )
         assist.record_feedback(db, sid, action, reason)
         db.commit()
         return jsonify({"ok": True})

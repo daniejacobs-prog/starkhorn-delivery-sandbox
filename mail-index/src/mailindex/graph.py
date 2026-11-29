@@ -9,8 +9,9 @@ from __future__ import annotations
 import functools
 import os
 import time
+from collections.abc import Iterator
 from email.utils import parsedate_to_datetime
-from typing import Any, Iterator
+from typing import Any
 
 import requests
 
@@ -37,8 +38,9 @@ def _token_cache():
         if os.environ.get("MAILINDEX_ALLOW_PLAINTEXT_TOKEN_CACHE") == "1":
             persistence = msal_extensions.FilePersistence(location)
         else:
-            raise SystemExit(f"Could not open an encrypted token cache ({exc}). "
-                             "On macOS this uses the Keychain.") from exc
+            raise SystemExit(
+                f"Could not open an encrypted token cache ({exc}). On macOS this uses the Keychain."
+            ) from exc
     return msal_extensions.PersistedTokenCache(persistence)
 
 
@@ -49,7 +51,8 @@ def _app(tenant_id: str, client_id: str):
     if not tenant_id or not client_id:
         raise SystemExit("Set graph.tenant_id and graph.client_id in config.toml first.")
     return msal.PublicClientApplication(
-        client_id, authority=f"https://login.microsoftonline.com/{tenant_id}",
+        client_id,
+        authority=f"https://login.microsoftonline.com/{tenant_id}",
         token_cache=_token_cache(),
     )
 
@@ -71,7 +74,8 @@ class TokenProvider:
 
     def __init__(self, cfg: Config):
         self.cfg = cfg
-        self._token, self._expires = None, 0.0
+        self._token: str | None = None
+        self._expires = 0.0
 
     def __call__(self) -> str:
         if self._token and time.time() < self._expires - 300:
@@ -83,9 +87,9 @@ class TokenProvider:
         result = app.acquire_token_silent(SCOPES, account=accounts[0])
         if not result or "access_token" not in result:
             raise SystemExit("Sign-in has expired or needs new permissions. Run 'mailindex login'.")
-        self._token = result["access_token"]
-        self._expires = time.time() + int(result.get("expires_in", 3600))
-        return self._token
+        token: str = result["access_token"]
+        self._token, self._expires = token, time.time() + int(result.get("expires_in", 3600))
+        return token
 
 
 def _retry_after(resp, attempt: int) -> float:
@@ -98,14 +102,13 @@ def _retry_after(resp, attempt: int) -> float:
                 return max(0.0, parsedate_to_datetime(value).timestamp() - time.time())
             except (TypeError, ValueError):
                 pass
-    return float(2 ** attempt)
+    return float(2**attempt)
 
 
 class GraphClient:
     """Thin wrapper with retries on throttling, server errors and dropped connections."""
 
-    PREFER = ('odata.maxpagesize=100, outlook.body-content-type="text", '
-              'IdType="ImmutableId", outlook.timezone="UTC"')
+    PREFER = 'odata.maxpagesize=100, outlook.body-content-type="text", IdType="ImmutableId", outlook.timezone="UTC"'
     RETRY_STATUS = {429, 500, 502, 503, 504}
 
     def __init__(self, token_provider, session: requests.Session | None = None):
@@ -115,16 +118,18 @@ class GraphClient:
     def _request(self, url: str, params: dict | None, raw: bool):
         if not url.startswith("http"):
             url = GRAPH + url
-        last = None
+        last: Exception | None = None
         for attempt in range(6):
             try:
                 resp = self._session.get(
-                    url, params=params, timeout=300 if raw else 90,
+                    url,
+                    params=params,
+                    timeout=300 if raw else 90,
                     headers={"Authorization": f"Bearer {self._token()}", "Prefer": self.PREFER},
                 )
             except requests.RequestException as exc:
                 last = exc
-                time.sleep(min(2 ** attempt, 60))
+                time.sleep(min(2**attempt, 60))
                 continue
             if resp.status_code in self.RETRY_STATUS:
                 last = GraphError(resp.status_code, resp.text)
@@ -167,7 +172,14 @@ class GraphClient:
         return out
 
     def calendar_view(self, start_iso: str, end_iso: str) -> list[dict[str, Any]]:
-        return list(self.paged("/me/calendarView", {
-            "startDateTime": start_iso, "endDateTime": end_iso, "$top": "100",
-            "$select": "id,subject,start,end,location,organizer,attendees,webLink,isCancelled",
-        }))
+        return list(
+            self.paged(
+                "/me/calendarView",
+                {
+                    "startDateTime": start_iso,
+                    "endDateTime": end_iso,
+                    "$top": "100",
+                    "$select": "id,subject,start,end,location,organizer,attendees,webLink,isCancelled",
+                },
+            )
+        )

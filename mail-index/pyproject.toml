@@ -30,3 +30,32 @@ where = ["src"]
 
 [tool.setuptools.package-data]
 mailindex = ["templates/*.html", "config.example.toml"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 120
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, bugbear, pyupgrade, bandit security, simplify, import order
+select = ["E", "F", "W", "B", "UP", "S", "SIM", "I"]
+ignore = [
+  "S603", "S607",  # subprocess calls use fixed argument lists (security, launchctl, osascript, textutil)
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S"]
+# S608 reviewed line by line: these modules interpolate only fixed constants (status lists,
+# column names chosen in code) and "?" placeholders; every value is a bound parameter.
+"src/mailindex/{analyse,assist,db,planning,sync,web}.py" = ["S608"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["mailindex", "conftest"]
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+check_untyped_defs = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-p no:cacheprovider"

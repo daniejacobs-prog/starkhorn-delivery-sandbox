@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import contextlib
 import fcntl
 import sqlite3
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .config import data_dir
@@ -83,7 +84,8 @@ CREATE TABLE IF NOT EXISTS attachments (
     kind         TEXT,                             -- fileAttachment | itemAttachment | referenceAttachment
     sha256       TEXT,
     path         TEXT,                             -- local copy (only files the model reads directly)
-    status       TEXT,                             -- extracted | native | unsupported | too_large | skipped_inline | skipped_small_image | reference_link | error
+    status       TEXT,                             -- extracted | native | unsupported | too_large | skipped_inline
+                                                   -- | skipped_small_image | reference_link | rejected_by_api | error
     text         TEXT,                             -- full extracted text (search)
     profile      TEXT,                             -- compact view sent to the model for large tables
     summary      TEXT,                             -- the model's one-line summary
@@ -99,7 +101,8 @@ CREATE TABLE IF NOT EXISTS signals (
     customer          TEXT,
     project           TEXT,
     category          TEXT,
-    type              TEXT NOT NULL,               -- my_action | request | waiting_on | risk | dependency | decision | relationship | opportunity
+    type              TEXT NOT NULL,               -- my_action | request | waiting_on | risk | dependency
+                                                   -- | decision | relationship | opportunity
     title             TEXT NOT NULL,
     owner             TEXT,
     owner_is_me       INTEGER DEFAULT 0,
@@ -201,7 +204,7 @@ CREATE TABLE IF NOT EXISTS runs (
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+    return datetime.now(UTC).replace(microsecond=0).isoformat()
 
 
 def db_path() -> Path:
@@ -216,10 +219,8 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn.execute("PRAGMA busy_timeout = 30000")
     conn.executescript(SCHEMA)
     if new:
-        try:
+        with contextlib.suppress(OSError):
             path.chmod(0o600)
-        except OSError:
-            pass
     return conn
 
 
@@ -231,19 +232,21 @@ def single_instance(name: str = "pipeline"):
         try:
             fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise SystemExit("Another mailindex job is already running; try again shortly.")
+            raise SystemExit("Another mailindex job is already running; try again shortly.") from None
         yield
 
 
-def index_text(conn: sqlite3.Connection, kind: str, ref_id: str, message_id: str,
-               title: str, body: str) -> None:
+def index_text(conn: sqlite3.Connection, kind: str, ref_id: str, message_id: str, title: str, body: str) -> None:
     old = conn.execute("SELECT row_id FROM search_map WHERE kind = ? AND ref_id = ?", (kind, ref_id)).fetchone()
     if old:
         conn.execute("DELETE FROM search WHERE rowid = ?", (old[0],))
-    cur = conn.execute("INSERT INTO search(kind, ref_id, message_id, title, body) VALUES (?,?,?,?,?)",
-                       (kind, ref_id, message_id, title or "", body or ""))
-    conn.execute("INSERT OR REPLACE INTO search_map(kind, ref_id, row_id) VALUES (?,?,?)",
-                 (kind, ref_id, cur.lastrowid))
+    cur = conn.execute(
+        "INSERT INTO search(kind, ref_id, message_id, title, body) VALUES (?,?,?,?,?)",
+        (kind, ref_id, message_id, title or "", body or ""),
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO search_map(kind, ref_id, row_id) VALUES (?,?,?)", (kind, ref_id, cur.lastrowid)
+    )
 
 
 def log_run(conn: sqlite3.Connection, kind: str, started: str, detail: str) -> None:
@@ -254,18 +257,22 @@ def log_run(conn: sqlite3.Connection, kind: str, started: str, detail: str) -> N
     conn.commit()
 
 
-def spend_today_usd(conn: sqlite3.Connection, price_in: float, price_out: float,
-                    include_batch: bool = False) -> float:
+def spend_today_usd(conn: sqlite3.Connection, price_in: float, price_out: float, include_batch: bool = False) -> float:
     """Measured spend since midnight UTC. The daily cap ignores batch spend, which you approve
     separately when you run the backfill (batch requests are counted at half price)."""
-    since = datetime.now(timezone.utc).strftime("%Y-%m-%dT00:00:00")
+    since = datetime.now(UTC).strftime("%Y-%m-%dT00:00:00")
     modes = "('sync','ask','draft','batch')" if include_batch else "('sync','ask','draft')"
     total = 0.0
     for r in conn.execute(f"SELECT * FROM usage WHERE at >= ? AND mode IN {modes}", (since,)):
         factor = 0.5 if r["mode"] == "batch" else 1.0
-        total += factor * (
-            (r["input_tokens"] or 0) * price_in + (r["output_tokens"] or 0) * price_out
-            + (r["cache_read_tokens"] or 0) * price_in * 0.05
-            + (r["cache_write_tokens"] or 0) * price_in * 1.25
-        ) / 1e6
+        total += (
+            factor
+            * (
+                (r["input_tokens"] or 0) * price_in
+                + (r["output_tokens"] or 0) * price_out
+                + (r["cache_read_tokens"] or 0) * price_in * 0.05
+                + (r["cache_write_tokens"] or 0) * price_in * 1.25
+            )
+            / 1e6
+        )
     return total

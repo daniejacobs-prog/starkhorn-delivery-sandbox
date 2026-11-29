@@ -11,8 +11,7 @@ def _domain(addr: str) -> str:
     return addr.rsplit("@", 1)[-1].lower() if "@" in addr else ""
 
 
-def resolve_customer(cfg: Config, folder: dict, from_addr: str,
-                     other_addrs: list[str]) -> tuple[str | None, str]:
+def resolve_customer(cfg: Config, folder: dict, from_addr: str, other_addrs: list[str]) -> tuple[str | None, str]:
     """Return (customer, source). Folder beats domain; domain beats internal."""
     path_parts = [p.lower() for p in folder.get("path", folder.get("displayName", "")).split("/")]
     for c in cfg.customers:
