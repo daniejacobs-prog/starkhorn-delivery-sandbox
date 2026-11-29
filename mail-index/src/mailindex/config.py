@@ -36,37 +36,52 @@ class Customer:
     name: str
     folders: list[str] = field(default_factory=list)
     domains: list[str] = field(default_factory=list)
+    weight: int = 1          # stakeholder importance in the priority score (0 to 2)
 
 
 @dataclass
 class Config:
-    tenant_id: str
-    client_id: str
-    exclude_folders: list[str]
-    backfill_days: int
-    my_name: str
-    my_addresses: list[str]
-    internal_name: str
-    internal_domains: list[str]
-    model: str
-    effort: str
-    extract_since_days: int
-    max_body_chars: int
-    concurrency: int
-    price_input_per_mtok: float
-    price_output_per_mtok: float
-    port: int
-    noise_sender_patterns: list[str]
-    keep_sender_patterns: list[str]
-    customers: list[Customer]
+    tenant_id: str = ""
+    client_id: str = ""
+    exclude_folders: list[str] = field(default_factory=list)
     priority_folders: list[str] = field(default_factory=list)
-    store_attachment_files: bool = True
-    max_attachment_chars: int = 15000
-    max_total_attachment_chars: int = 40000
+    backfill_days: int = 0
+    calendar_days_back: int = 14
+    calendar_days_ahead: int = 30
+    my_name: str = ""
+    my_addresses: list[str] = field(default_factory=list)
+    internal_name: str = "Internal"
+    internal_domains: list[str] = field(default_factory=list)
+    key_people: list[str] = field(default_factory=list)   # names or addresses that add stakeholder weight
+    model: str = "claude-opus-5-5"
+    effort: str = "medium"
+    max_chars_per_email: int = 20000
+    max_chars_per_unit: int = 60000
+    max_chars_per_attachment: int = 15000
+    concurrency: int = 4
+    daily_cap_usd: float = 20.0
+    price_input_per_mtok: float = 4.0
+    price_output_per_mtok: float = 20.0
+    board_days: int = 60
+    escalate_after_days: int = 5
+    port: int = 8765
+    noise_sender_patterns: list[str] = field(default_factory=list)
+    keep_sender_patterns: list[str] = field(default_factory=list)
+    customers: list[Customer] = field(default_factory=list)
 
     @property
     def my_addresses_lower(self) -> set[str]:
         return {a.lower() for a in self.my_addresses}
+
+    def customer_weight(self, name: str | None) -> int:
+        if not name:
+            return 0
+        if name == self.internal_name:
+            return 0
+        for c in self.customers:
+            if c.name == name:
+                return c.weight
+        return 1
 
 
 def config_path() -> Path:
@@ -89,43 +104,43 @@ def load_config(path: Path | None = None) -> Config:
         raise SystemExit(f"No config at {path}. Run 'mailindex init' first.")
     with path.open("rb") as fh:
         raw = tomllib.load(fh)
-    g = raw.get("graph", {})
-    me = raw.get("me", {})
-    internal = raw.get("internal", {})
-    a = raw.get("anthropic", {})
+    g, me, internal = raw.get("graph", {}), raw.get("me", {}), raw.get("internal", {})
+    a, att, plan = raw.get("anthropic", {}), raw.get("attachments", {}), raw.get("planning", {})
     noise = raw.get("noise", {})
-    customers = [
-        Customer(
-            name=c["name"],
-            folders=list(c.get("folders", [])),
-            domains=[d.lower() for d in c.get("domains", [])],
-        )
-        for c in raw.get("customers", [])
-    ]
+    d = Config()
     return Config(
         tenant_id=g.get("tenant_id", ""),
         client_id=g.get("client_id", ""),
-        exclude_folders=list(g.get("exclude_folders", [])),
+        exclude_folders=list(g.get("exclude_folders", d.exclude_folders)),
+        priority_folders=list(g.get("priority_folders", [])),
         backfill_days=int(g.get("backfill_days", 0)),
+        calendar_days_back=int(g.get("calendar_days_back", d.calendar_days_back)),
+        calendar_days_ahead=int(g.get("calendar_days_ahead", d.calendar_days_ahead)),
         my_name=me.get("name", ""),
         my_addresses=list(me.get("addresses", [])),
         internal_name=internal.get("name", "Internal"),
-        internal_domains=[d.lower() for d in internal.get("domains", [])],
-        model=a.get("model", "claude-opus-5-5"),
-        effort=a.get("effort", "medium"),
-        extract_since_days=int(a.get("extract_since_days", 0)),
-        max_body_chars=int(a.get("max_body_chars", 20000)),
-        concurrency=int(a.get("concurrency", 4)),
-        price_input_per_mtok=float(a.get("price_input_per_mtok", 4.0)),
-        price_output_per_mtok=float(a.get("price_output_per_mtok", 20.0)),
-        port=int(raw.get("dashboard", {}).get("port", 8765)),
+        internal_domains=[x.lower() for x in internal.get("domains", [])],
+        key_people=[x.lower() for x in plan.get("key_people", [])],
+        model=a.get("model", d.model),
+        effort=a.get("effort", d.effort),
+        max_chars_per_email=int(a.get("max_chars_per_email", d.max_chars_per_email)),
+        max_chars_per_unit=int(a.get("max_chars_per_request", d.max_chars_per_unit)),
+        max_chars_per_attachment=int(att.get("max_chars_per_attachment", d.max_chars_per_attachment)),
+        concurrency=int(a.get("concurrency", d.concurrency)),
+        daily_cap_usd=float(a.get("daily_cap_usd", d.daily_cap_usd)),
+        price_input_per_mtok=float(a.get("price_input_per_mtok", d.price_input_per_mtok)),
+        price_output_per_mtok=float(a.get("price_output_per_mtok", d.price_output_per_mtok)),
+        board_days=int(plan.get("board_days", d.board_days)),
+        escalate_after_days=int(plan.get("escalate_after_days", d.escalate_after_days)),
+        port=int(raw.get("dashboard", {}).get("port", d.port)),
         noise_sender_patterns=[p.lower() for p in noise.get("sender_patterns", [])],
         keep_sender_patterns=[p.lower() for p in noise.get("keep_sender_patterns", [])],
-        customers=customers,
-        priority_folders=list(g.get("priority_folders", [])),
-        store_attachment_files=bool(raw.get("attachments", {}).get("store_files", True)),
-        max_attachment_chars=int(raw.get("attachments", {}).get("max_chars_per_attachment", 15000)),
-        max_total_attachment_chars=int(raw.get("attachments", {}).get("max_chars_per_email", 40000)),
+        customers=[
+            Customer(name=c["name"], folders=list(c.get("folders", [])),
+                     domains=[x.lower() for x in c.get("domains", [])],
+                     weight=int(c.get("weight", 1)))
+            for c in raw.get("customers", [])
+        ],
     )
 
 

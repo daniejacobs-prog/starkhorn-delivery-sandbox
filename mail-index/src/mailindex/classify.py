@@ -1,4 +1,4 @@
-"""Rule-based customer resolution and noise filtering (no model call)."""
+"""Rule-based customer resolution and optional noise filtering (no model call)."""
 
 from __future__ import annotations
 
@@ -19,7 +19,6 @@ def resolve_customer(cfg: Config, folder: dict, from_addr: str,
         if any(f.lower() in path_parts for f in c.folders):
             return c.name, "folder"
 
-    mine = cfg.my_addresses_lower
     participants = [a.lower() for a in [from_addr, *other_addrs] if a]
     domains = Counter(_domain(a) for a in participants)
     best: tuple[int, str] | None = None
@@ -30,14 +29,16 @@ def resolve_customer(cfg: Config, folder: dict, from_addr: str,
     if best:
         return best[1], "domain"
 
-    outsiders = [a for a in participants
-                 if a not in mine and _domain(a) not in cfg.internal_domains]
+    mine = cfg.my_addresses_lower
+    outsiders = [a for a in participants if a not in mine and _domain(a) not in cfg.internal_domains]
     if participants and not outsiders:
         return cfg.internal_name, "internal"
     return None, "none"
 
 
 def is_noise(cfg: Config, from_addr: str) -> bool:
+    if not cfg.noise_sender_patterns:
+        return False
     sender = (from_addr or "").lower()
     if any(p in sender for p in cfg.keep_sender_patterns):
         return False

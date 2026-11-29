@@ -3,64 +3,67 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Mail Actions Board</title>
+<title>Mail Intelligence</title>
 <style>
 :root {
   --bg: #f6f7f9; --panel: #ffffff; --ink: #1c2330; --muted: #5d6778; --line: #dde1e8;
   --accent: #0f6e6e; --p1: #b42318; --p1-bg: #fde8e6; --p2: #9a5b00; --p2-bg: #fdf1dc;
-  --p3: #475467; --p3-bg: #eef0f4; --drop: #e3f2f2; --chip: #eef3f3;
+  --p3: #475467; --p3-bg: #eef0f4; --drop: #e3f2f2; --chip: #eef3f3; --warn-bg: #fff4e5;
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     --bg: #12161d; --panel: #1b212b; --ink: #e6e9ef; --muted: #9aa4b5; --line: #2c3441;
     --accent: #5cc2c2; --p1: #ff8a7a; --p1-bg: #3a1f1c; --p2: #f2b65a; --p2-bg: #3a2e18;
-    --p3: #b4bccb; --p3-bg: #262d39; --drop: #1f3333; --chip: #22302f;
+    --p3: #b4bccb; --p3-bg: #262d39; --drop: #1f3333; --chip: #22302f; --warn-bg: #3a2e18;
   }
 }
 :root[data-theme="dark"] {
   --bg: #12161d; --panel: #1b212b; --ink: #e6e9ef; --muted: #9aa4b5; --line: #2c3441;
   --accent: #5cc2c2; --p1: #ff8a7a; --p1-bg: #3a1f1c; --p2: #f2b65a; --p2-bg: #3a2e18;
-  --p3: #b4bccb; --p3-bg: #262d39; --drop: #1f3333; --chip: #22302f;
+  --p3: #b4bccb; --p3-bg: #262d39; --drop: #1f3333; --chip: #22302f; --warn-bg: #3a2e18;
 }
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--ink);
   font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
-header { padding: 16px 20px 8px; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; }
+header { padding: 16px 20px 6px; display: flex; flex-wrap: wrap; gap: 6px 20px; align-items: baseline; }
 h1 { font-size: 20px; margin: 0; }
+h2.sec { font-size: 13px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 18px 0 8px; }
 .meta { color: var(--muted); font-size: 12px; }
-.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 8px 20px; }
-.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; cursor: pointer; }
-.tile .n { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tiles { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 10px; padding: 8px 20px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
+.tile .n { font-size: 24px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .tile .l { color: var(--muted); font-size: 12px; }
 .tile.alert .n { color: var(--p1); }
-.tile.active { outline: 2px solid var(--accent); }
-.customers { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 20px 0; }
+nav.tabs { display: flex; gap: 4px; padding: 8px 20px; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+nav.tabs button { background: none; border: 1px solid transparent; color: var(--muted); border-radius: 8px;
+  padding: 6px 12px; cursor: pointer; font: inherit; font-weight: 600; }
+nav.tabs button.on { background: var(--panel); border-color: var(--line); color: var(--ink); }
+.bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 20px 4px; align-items: center; }
 .chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px;
-  font-size: 12px; cursor: pointer; color: var(--ink); }
+  font-size: 12px; cursor: pointer; color: var(--ink); font-family: inherit; }
 .chip.active { background: var(--accent); color: var(--panel); border-color: var(--accent); }
-.controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 20px; align-items: center; }
-select, input[type=search] { background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+select, input[type=search], input[type=text] { background: var(--panel); color: var(--ink); border: 1px solid var(--line);
   border-radius: 8px; padding: 6px 8px; font: inherit; }
-input[type=search] { min-width: 220px; flex: 1; max-width: 360px; }
-.tabs { margin-left: auto; display: flex; gap: 4px; }
-.tabs button { background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 8px;
-  padding: 6px 12px; cursor: pointer; font: inherit; }
-.tabs button.on { background: var(--ink); color: var(--panel); }
-.board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 0 20px 24px; align-items: start; }
-.col { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 200px; display: flex; flex-direction: column; }
-.col h2 { font-size: 13px; margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line);
+input[type=search], input[type=text] { min-width: 200px; flex: 1; max-width: 420px; }
+main { padding: 8px 20px 32px; }
+.cols { display: grid; gap: 12px; align-items: start; }
+.cols.k4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.cols.k3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.col { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 160px; display: flex; flex-direction: column; }
+.col > h3 { font-size: 12px; margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line);
   display: flex; justify-content: space-between; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .col .cards { padding: 8px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
 .col.over { background: var(--drop); }
-.card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); cursor: grab; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); }
+.card[draggable=true] { cursor: grab; }
 .card.low { border-style: dashed; }
-.card .top { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; flex-wrap: wrap; }
+.top { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; flex-wrap: wrap; }
 .badge { font-size: 11px; font-weight: 650; border-radius: 4px; padding: 1px 6px; }
-.P1 { color: var(--p1); background: var(--p1-bg); }
-.P2 { color: var(--p2); background: var(--p2-bg); }
+.P1 { color: var(--p1); background: var(--p1-bg); } .P2 { color: var(--p2); background: var(--p2-bg); }
 .P3 { color: var(--p3); background: var(--p3-bg); }
-.type { font-size: 11px; color: var(--muted); }
+.tag { font-size: 11px; color: var(--muted); }
+.tag.warn { color: var(--p1); font-weight: 600; }
 .title { font-weight: 600; }
 .sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
 .overdue { color: var(--p1); font-weight: 600; }
@@ -68,198 +71,289 @@ details { margin-top: 6px; font-size: 12px; }
 details p { margin: 4px 0; }
 .quote { border-left: 3px solid var(--line); padding-left: 8px; color: var(--muted); }
 .msg { white-space: pre-wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
-.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
-.row button, .row a { font: inherit; font-size: 12px; color: var(--accent); background: none; border: 1px solid var(--line);
-  border-radius: 6px; padding: 3px 8px; cursor: pointer; text-decoration: none; }
-table { width: calc(100% - 40px); margin: 0 20px 24px; border-collapse: collapse; background: var(--panel);
-  border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.warnbox { background: var(--warn-bg); border-radius: 6px; padding: 6px 8px; }
+.row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.row button, .row a, button.act { font: inherit; font-size: 12px; color: var(--accent); background: var(--panel);
+  border: 1px solid var(--line); border-radius: 6px; padding: 3px 8px; cursor: pointer; text-decoration: none; }
+button.primary { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; margin-bottom: 12px; }
+.list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+table { width: 100%; border-collapse: collapse; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; }
 th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 13px; }
 th { color: var(--muted); font-weight: 600; font-size: 12px; }
 .empty { color: var(--muted); padding: 8px; font-size: 12px; }
-@media (max-width: 900px) {
-  .board { grid-template-columns: 1fr; padding: 0 16px 24px; }
+.answer { white-space: pre-wrap; line-height: 1.55; }
+.hit .snip { color: var(--muted); font-size: 12px; }
+@media (max-width: 1000px) {
+  .cols.k4, .cols.k3 { grid-template-columns: 1fr; }
   .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px 16px; }
-  header, .controls, .customers { padding-left: 16px; padding-right: 16px; }
-  .tabs { margin-left: 0; }
-  table { width: calc(100% - 32px); margin: 0 16px 24px; display: block; overflow-x: auto; }
+  header, nav.tabs, .bar, main { padding-left: 16px; padding-right: 16px; }
+  table { display: block; overflow-x: auto; }
 }
 </style>
 </head>
 <body>
-<header>
-  <h1>Mail actions</h1>
-  <span class="meta" id="meta">Loading</span>
-</header>
+<header><h1>Mail intelligence</h1><span class="meta" id="meta">Loading</span></header>
 <section class="tiles">
-  <div class="tile" data-quick="all"><div class="n" id="t-open">0</div><div class="l">Open actions</div></div>
-  <div class="tile alert" data-quick="p1"><div class="n" id="t-p1">0</div><div class="l">P1</div></div>
-  <div class="tile alert" data-quick="overdue"><div class="n" id="t-overdue">0</div><div class="l">Overdue</div></div>
-  <div class="tile" data-quick="waiting"><div class="n" id="t-waiting">0</div><div class="l">Waiting on others</div></div>
+  <div class="tile alert"><div class="n" id="t-now">0</div><div class="l">Now</div></div>
+  <div class="tile alert"><div class="n" id="t-p1">0</div><div class="l">P1</div></div>
+  <div class="tile alert"><div class="n" id="t-overdue">0</div><div class="l">Overdue</div></div>
+  <div class="tile"><div class="n" id="t-escalate">0</div><div class="l">Waiting, gone quiet</div></div>
+  <div class="tile"><div class="n" id="t-open">0</div><div class="l">Open items</div></div>
 </section>
-<nav class="customers" id="customers" aria-label="Customers"></nav>
-<section class="controls">
-  <input type="search" id="q" placeholder="Search actions, owners, subjects" aria-label="Search">
+<nav class="tabs" aria-label="Views">
+  <button data-tab="brief" class="on">Brief</button><button data-tab="plan">Plan</button>
+  <button data-tab="board">Board</button><button data-tab="register">Register</button>
+  <button data-tab="ask">Ask</button><button data-tab="review">Review</button>
+</nav>
+<div class="bar" id="filters">
+  <span id="customers" style="display:contents"></span>
+  <input type="search" id="q" placeholder="Filter items" aria-label="Filter items">
+  <select id="f-type" aria-label="Type"><option value="">All types</option>
+    <option value="my_action">My action</option><option value="request">Request</option>
+    <option value="waiting_on">Waiting on</option><option value="risk">Risk</option><option value="dependency">Dependency</option></select>
   <select id="f-priority" aria-label="Priority"><option value="">All priorities</option><option>P1</option><option>P2</option><option>P3</option></select>
-  <select id="f-type" aria-label="Type">
-    <option value="">All types</option><option value="my_action">My action</option>
-    <option value="needs_reply">Needs reply</option><option value="assigned_to_others">Assigned to others</option>
-    <option value="risk">Risk</option>
-  </select>
-  <select id="f-category" aria-label="Category"><option value="">All categories</option></select>
-  <div class="tabs"><button id="tab-board" class="on">Board</button><button id="tab-dec">Decisions</button></div>
-</section>
-<main id="board" class="board"></main>
-<main id="decisions" hidden></main>
-
+</div>
+<main>
+  <section id="v-brief"></section>
+  <section id="v-plan" hidden></section>
+  <section id="v-board" hidden></section>
+  <section id="v-register" hidden></section>
+  <section id="v-ask" hidden>
+    <div class="panel">
+      <form id="ask-form" class="row" style="margin:0">
+        <input type="text" id="ask-q" placeholder="Ask about your mail, e.g. What is outstanding with a customer?" aria-label="Question">
+        <button class="act primary" type="submit">Ask</button>
+        <button class="act" type="button" id="search-btn">Search only</button>
+      </form>
+    </div>
+    <div id="ask-out"></div>
+  </section>
+  <section id="v-review" hidden></section>
+</main>
 <script>
 const TOKEN = {{ token|tojson }};
-const COLS = [["todo","To do"],["in_progress","In progress"],["waiting","Waiting on others"],["done","Done (14 days)"]];
-const TYPE_LABEL = {my_action:"My action", needs_reply:"Needs reply", assigned_to_others:"Assigned to others", risk:"Risk", decision:"Decision"};
-let tasks = [], state = {customer:"", quick:"all"};
-const today = new Date().toISOString().slice(0,10);
+const TYPE = {my_action:"My action", request:"Request", waiting_on:"Waiting on", risk:"Risk", dependency:"Dependency",
+              decision:"Decision", relationship:"Relationship", opportunity:"Opportunity"};
+const REASONS = ["not an action","wrong owner","duplicate","wrong priority","wrong customer","other"];
+let board = [], state = {customer:"", tab:"brief"}, TODAY = new Date().toLocaleDateString("en-CA");
+
 const el = (tag, attrs={}, ...kids) => {
   const n = document.createElement(tag);
   for (const [k,v] of Object.entries(attrs)) {
+    if (v == null) continue;
     if (k === "class") n.className = v; else if (k === "text") n.textContent = v;
     else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v);
   }
-  for (const k of kids) if (k) n.append(k);
+  for (const c of kids) if (c != null && c !== false) n.append(c);
   return n;
 };
 const safeUrl = u => (typeof u === "string" && /^https:\/\//i.test(u)) ? u : null;
-const fmtDate = s => s ? new Date(s).toLocaleDateString("en-GB", {day:"numeric", month:"short"}) : "";
-
+const fmt = s => s ? new Date(s.length === 10 ? s + "T12:00:00" : s).toLocaleDateString("en-GB", {day:"numeric", month:"short"}) : "";
 async function api(path, opts={}) {
-  const r = await fetch(path, {...opts, headers: {"Content-Type":"application/json", "X-Token": TOKEN, ...(opts.headers||{})}});
-  if (!r.ok) throw new Error(r.status);
+  const r = await fetch(path, {...opts, credentials:"same-origin",
+    headers: {"Content-Type":"application/json", "X-Token": TOKEN}});
+  if (!r.ok) throw new Error(`${r.status}`);
   return r.json();
 }
-async function patch(id, body) {
-  await api(`/api/tasks/${id}`, {method:"PATCH", body: JSON.stringify(body)});
-  const t = tasks.find(x => x.id === id); Object.assign(t, body); render(); loadSummary();
-}
+const post = (p, b) => api(p, {method:"POST", body: JSON.stringify(b)});
+const patch = (p, b) => api(p, {method:"PATCH", body: JSON.stringify(b)});
 
-function matches(t) {
+function matches(s) {
   const q = document.getElementById("q").value.trim().toLowerCase();
-  const p = document.getElementById("f-priority").value, ty = document.getElementById("f-type").value,
-        c = document.getElementById("f-category").value;
-  if (state.customer && (t.customer || "Unassigned") !== state.customer) return false;
-  if (p && t.priority !== p) return false;
-  if (ty && t.type !== ty) return false;
-  if (c && t.category !== c) return false;
-  if (state.quick === "p1" && t.priority !== "P1") return false;
-  if (state.quick === "overdue" && !(t.due_date && t.due_date < today && t.status !== "done")) return false;
-  if (state.quick === "waiting" && t.status !== "waiting") return false;
-  if (q && ![t.title, t.owner, t.subject, t.customer, t.from_name].join(" ").toLowerCase().includes(q)) return false;
+  const ty = document.getElementById("f-type").value, p = document.getElementById("f-priority").value;
+  if (state.customer && (s.customer || "Unassigned") !== state.customer) return false;
+  if (ty && s.type !== ty) return false;
+  if (p && s.priority !== p) return false;
+  if (q && ![s.title, s.owner, s.subject, s.customer, s.project, s.counterparty].join(" ").toLowerCase().includes(q)) return false;
   return true;
 }
 
-function card(t) {
-  const overdue = t.due_date && t.due_date < today && t.status !== "done";
-  const link = safeUrl(t.web_link);
-  const prio = el("select", {"aria-label":"Priority", onchange: e => patch(t.id, {priority: e.target.value})},
-    ...["P1","P2","P3"].map(p => { const o = el("option", {text:p}); if (p === t.priority) o.selected = true; return o; }));
-  const det = el("details", {},
-    el("summary", {text: "Details"}),
-    t.summary ? el("p", {text: t.summary}) : null,
-    t.evidence ? el("p", {class:"quote", text: `“${t.evidence}”`}) : null,
-    el("p", {class:"sub", text: `${t.from_name || t.from_address || ""} · ${fmtDate(t.received_at)} · ${t.subject || ""}`}),
-    t.suggested_message ? el("p", {class:"msg", text: t.suggested_message}) : null,
-    t.done_reason ? el("p", {class:"sub", text: t.done_reason}) : null,
-    t.source_deleted ? el("p", {class:"sub", text: "Source email has been deleted or moved out of the index."}) : null,
-    el("div", {class:"row"},
-      prio,
-      link ? el("a", {href: link, target:"_blank", rel:"noopener noreferrer", text:"Open email"}) : null,
-      t.suggested_message ? el("button", {text:"Copy reply", onclick: () => navigator.clipboard.writeText(t.suggested_message)}) : null,
-      t.status !== "done" ? el("button", {text:"Mark done", onclick: () => patch(t.id, {status:"done"})}) : null));
-  const c = el("article", {class: "card" + (t.confidence === "low" ? " low" : ""), draggable: "true",
-                            ondragstart: e => e.dataTransfer.setData("text/plain", String(t.id))},
+function card(s, draggable) {
+  const overdue = s.due_date && s.due_date < TODAY && !["done","rejected"].includes(s.status);
+  const link = safeUrl(s.web_link);
+  const out = el("div");
+  const prio = el("select", {"aria-label":"Priority", onchange: async e => { await patch(`/api/signals/${s.id}`, {priority: e.target.value}); reload(); }},
+    ...["P1","P2","P3"].map(p => { const o = el("option", {text:p}); o.selected = p === s.priority; return o; }));
+  const reason = el("select", {"aria-label":"Reason for rejecting"}, el("option", {value:"", text:"Reject: choose reason"}),
+    ...REASONS.map(r => el("option", {value:r, text:r})));
+  reason.onchange = async () => { if (reason.value) { await post(`/api/signals/${s.id}/feedback`, {action:"rejected", reason: reason.value}); reload(); } };
+  const draftBtn = ["request","waiting_on","my_action"].includes(s.type) ? el("button", {text: s.type === "waiting_on" ? "Draft chase" : "Draft reply",
+    onclick: async ev => { ev.target.textContent = "Drafting"; try { const d = await post(`/api/signals/${s.id}/draft`, {});
+      out.replaceChildren(d.warning ? el("p", {class:"warnbox", text: d.warning}) : null, el("p", {class:"msg", text: d.text}),
+        el("div", {class:"row"}, el("button", {text:"Copy", onclick: () => navigator.clipboard.writeText(d.text)})));
+      ev.target.textContent = "Redraft"; } catch (e) { ev.target.textContent = "Draft failed"; } }}) : null;
+  return el("article", {class: "card" + (s.confidence === "low" ? " low" : ""), draggable: draggable ? "true" : null,
+      ondragstart: draggable ? e => e.dataTransfer.setData("text/plain", String(s.id)) : null},
     el("div", {class:"top"},
-      el("span", {class:`badge ${t.priority}`, text: t.priority}),
-      el("span", {class:"type", text: TYPE_LABEL[t.type] || t.type}),
-      t.confidence === "low" ? el("span", {class:"type", text:"· low confidence"}) : null),
-    el("div", {class:"title", text: t.title}),
+      el("span", {class:`badge ${s.priority || "P3"}`, text: s.priority || "P3"}),
+      el("span", {class:"tag", text: TYPE[s.type] || s.type}),
+      s.escalate ? el("span", {class:"tag warn", text:"· chase"}) : null,
+      !s.evidence_verified ? el("span", {class:"tag warn", text:"· unverified quote"}) : null,
+      s.confidence === "low" ? el("span", {class:"tag", text:"· low confidence"}) : null),
+    el("div", {class:"title", text: s.title}),
     el("div", {class:"sub"},
-      document.createTextNode(`${t.customer || "Unassigned"}${t.customer_source === "model" ? " (suggested)" : ""} · ${t.owner || "not stated"}`),
-      t.due_date ? el("span", {class: overdue ? "overdue" : "", text: ` · due ${fmtDate(t.due_date)}${overdue ? " (overdue)" : ""}`}) : null),
-    det);
-  return c;
+      document.createTextNode(`${s.customer || "Unassigned"}${s.customer_source === "model" ? " (suggested)" : ""}${s.project ? " · " + s.project : ""} · ${s.owner || "owner not stated"}`),
+      s.due_date ? el("span", {class: overdue ? "overdue" : null, text: ` · due ${fmt(s.due_date)}${overdue ? " (overdue)" : ""}`}) : null),
+    el("details", {},
+      el("summary", {text:"Details"}),
+      s.email_summary ? el("p", {text: s.email_summary}) : null,
+      s.evidence ? el("p", {class:"quote", text: `“${s.evidence}”`}) : null,
+      s.blocked_by ? el("p", {text: `Blocked by: ${s.blocked_by}`}) : null,
+      el("p", {class:"sub", text: `${s.from_name || s.from_address || ""} · ${fmt(s.received_at)} · ${s.subject || ""}`}),
+      el("p", {class:"sub", text: `Score ${s.score ?? "–"}: ${s.score_detail || ""}`}),
+      s.done_reason ? el("p", {class:"sub", text: s.done_reason}) : null,
+      s.source_deleted ? el("p", {class:"sub", text:"Source email has been deleted."}) : null,
+      out,
+      el("div", {class:"row"}, prio, link ? el("a", {href: link, target:"_blank", rel:"noopener noreferrer", text:"Open email"}) : null,
+        draftBtn,
+        el("button", {text:"Confirm", onclick: async () => { await post(`/api/signals/${s.id}/feedback`, {action:"confirmed"}); }}),
+        s.status !== "done" ? el("button", {text:"Done", onclick: async () => { await patch(`/api/signals/${s.id}`, {status:"done"}); reload(); }}) : null,
+        reason)));
 }
 
-function render() {
-  const board = document.getElementById("board"); board.replaceChildren();
-  const visible = tasks.filter(matches);
-  for (const [key, label] of COLS) {
-    const items = visible.filter(t => t.status === key);
-    const list = el("div", {class:"cards"});
-    if (!items.length) list.append(el("div", {class:"empty", text:"Nothing here"}));
-    items.forEach(t => list.append(card(t)));
-    const col = el("section", {class:"col", "data-status": key,
-      ondragover: e => { e.preventDefault(); col.classList.add("over"); },
-      ondragleave: () => col.classList.remove("over"),
-      ondrop: e => { e.preventDefault(); col.classList.remove("over");
-        const id = Number(e.dataTransfer.getData("text/plain")); const t = tasks.find(x => x.id === id);
-        if (t && t.status !== key) patch(id, {status: key}); }},
-      el("h2", {}, el("span", {text: label}), el("span", {text: String(items.length)})), list);
-    board.append(col);
+function columns(cls, defs, items, draggable) {
+  const wrap = el("div", {class: `cols ${cls}`});
+  for (const [key, label, pick] of defs) {
+    const list = items.filter(pick);
+    const cards = el("div", {class:"cards"}, ...(list.length ? list.map(s => card(s, draggable)) : [el("div", {class:"empty", text:"Nothing here"})]));
+    const col = el("section", {class:"col", "data-key": key}, el("h3", {}, el("span", {text: label}), el("span", {text: String(list.length)})), cards);
+    if (draggable) {
+      col.addEventListener("dragover", e => { e.preventDefault(); col.classList.add("over"); });
+      col.addEventListener("dragleave", () => col.classList.remove("over"));
+      col.addEventListener("drop", async e => { e.preventDefault(); col.classList.remove("over");
+        const id = Number(e.dataTransfer.getData("text/plain")); const s = board.find(x => x.id === id);
+        if (s && s.status !== key) { await patch(`/api/signals/${id}`, {status: key}); reload(); } });
+    }
+    wrap.append(col);
   }
-  document.querySelectorAll(".tile").forEach(n => n.classList.toggle("active", n.dataset.quick === state.quick && state.quick !== "all"));
+  return wrap;
 }
+
+function renderBoard() {
+  const items = board.filter(matches);
+  document.getElementById("v-board").replaceChildren(columns("k4", [
+    ["todo","To do", s => s.status === "todo"], ["in_progress","In progress", s => s.status === "in_progress"],
+    ["waiting","Waiting on others", s => s.status === "waiting"], ["done","Done (14 days)", s => s.status === "done"]], items, true));
+  document.getElementById("v-plan").replaceChildren(columns("k3", [
+    ["now","Now: respond, approve, escalate", s => s.horizon === "now"],
+    ["next","Next: planned work and dependencies", s => s.horizon === "next"],
+    ["later","Later: watch and shape", s => s.horizon === "later"]], items.filter(s => s.status !== "done"), false));
+}
+
+function itemList(items, empty) {
+  return items.length ? el("ul", {class:"list"}, ...items.map(s => el("li", {}, card({...s, customer_source: null}, false))))
+                      : el("p", {class:"empty", text: empty});
+}
+
+async function renderBrief() {
+  const b = await api("/api/brief");
+  const f = list => list.filter(s => !state.customer || (s.customer || "Unassigned") === state.customer);
+  const meetings = b.meetings.length ? el("ul", {class:"list"}, ...b.meetings.map(m => el("li", {class:"panel"},
+      el("div", {class:"title", text: `${(m.start_at || "").slice(11,16)} ${m.subject || ""}`}),
+      el("div", {class:"sub", text: `${fmt(m.start_at)}${m.customer ? " · " + m.customer : ""}${m.location ? " · " + m.location : ""}`}),
+      m.open_items.length ? el("div", {class:"sub", text: "Open: " + m.open_items.map(o => `[${o.priority}] ${o.title}`).join("; ")}) : null)))
+    : el("p", {class:"empty", text:"No meetings today or tomorrow."});
+  const changed = b.changed.length ? el("p", {class:"sub", text: "New signals in the last 24 hours: " +
+      b.changed.map(c => `${c.customer || "Unassigned"} ${c.new_signals}`).join(" · ")}) : null;
+  document.getElementById("v-brief").replaceChildren(
+    changed,
+    el("h2", {class:"sec", text:"Now"}), itemList(f(b.now), "Nothing needs you right now."),
+    el("h2", {class:"sec", text:"Overdue"}), itemList(f(b.overdue), "Nothing overdue."),
+    el("h2", {class:"sec", text:"Waiting on others, gone quiet"}), itemList(f(b.waiting_escalate), "No chases due."),
+    el("h2", {class:"sec", text:"Due in the next 7 days"}), itemList(f(b.due_this_week), "Nothing due this week."),
+    el("h2", {class:"sec", text:"Meetings today and tomorrow"}), meetings,
+    el("h2", {class:"sec", text:"New risks and dependencies"}), itemList(f(b.new_risks), "None in the last 24 hours."),
+    el("h2", {class:"sec", text:"New decisions"}), itemList(f(b.new_decisions), "None in the last 24 hours."),
+    el("h2", {class:"sec", text:"Relationship signals and opportunities"}), itemList(f(b.relationship_and_opportunity), "None in the last 24 hours."));
+}
+
+async function renderRegister() {
+  const rows = (await api("/api/register")).filter(s => !state.customer || (s.customer || "Unassigned") === state.customer);
+  const tb = el("tbody", {}, ...(rows.length ? rows.map(s => el("tr", {},
+    el("td", {text: fmt(s.received_at)}), el("td", {text: TYPE[s.type]}), el("td", {text: s.customer || "Unassigned"}),
+    el("td", {}, el("div", {text: s.title}), s.evidence ? el("div", {class:"sub", text: `“${s.evidence}”`}) : null),
+    el("td", {text: s.sentiment && s.sentiment !== "none" ? s.sentiment : ""}),
+    el("td", {}, safeUrl(s.web_link) ? el("a", {href: safeUrl(s.web_link), target:"_blank", rel:"noopener noreferrer", text: s.subject || "Open"}) : document.createTextNode(s.subject || ""))))
+    : [el("tr", {}, el("td", {colspan:"6", class:"empty", text:"Nothing recorded yet."}))]));
+  document.getElementById("v-register").replaceChildren(el("table", {},
+    el("thead", {}, el("tr", {}, ...["Date","Type","Customer","Signal","Sentiment","Source"].map(h => el("th", {text:h})))), tb));
+}
+
+async function renderReview() {
+  const r = await api("/api/review");
+  const t = el("table", {}, el("thead", {}, el("tr", {}, ...["Type","Extracted","Confirmed","Rejected","Done"].map(h => el("th", {text:h})))),
+    el("tbody", {}, ...r.by_type.map(x => el("tr", {}, el("td", {text: TYPE[x.type] || x.type}), el("td", {text: x.total}),
+      el("td", {text: x.confirmed}), el("td", {text: `${x.rejected} (${x.total ? Math.round(100 * x.rejected / x.total) : 0}%)`}), el("td", {text: x.done})))));
+  const ot = r.on_time.n ? `${r.on_time.on_time} of ${r.on_time.n} dated items closed on or before their due date.` : "No dated items closed yet.";
+  document.getElementById("v-review").replaceChildren(
+    el("h2", {class:"sec", text:"Extraction quality (from your confirmations and rejections)"}), t,
+    el("h2", {class:"sec", text:"Delivery against dates"}), el("p", {text: ot}),
+    el("h2", {class:"sec", text:"Missed commitments (yours, overdue)"}),
+    r.missed_commitments.length ? el("ul", {}, ...r.missed_commitments.map(m => el("li", {text: `${m.title} (${m.customer || "Unassigned"}, due ${fmt(m.due_date)})`})))
+      : el("p", {class:"empty", text:"None."}),
+    el("h2", {class:"sec", text:"Who keeps needing a chase"}),
+    r.repeat_escalations.length ? el("ul", {}, ...r.repeat_escalations.map(e => el("li", {text: `${e.who || "not stated"}: ${e.n}`})))
+      : el("p", {class:"empty", text:"Nobody at the moment."}),
+    el("h2", {class:"sec", text:"Why items were rejected"}),
+    r.reject_reasons.length ? el("ul", {}, ...r.reject_reasons.map(e => el("li", {text: `${e.reason}: ${e.n}`})))
+      : el("p", {class:"empty", text:"No rejections yet. Rejections teach the extractor what to ignore."}));
+}
+
+function renderHits(hits) {
+  return hits.length ? el("ul", {class:"list"}, ...hits.map(h => el("li", {class:"panel hit"},
+    el("div", {class:"title"}, safeUrl(h.web_link) ? el("a", {href: safeUrl(h.web_link), target:"_blank", rel:"noopener noreferrer", text: h.subject || h.title}) : document.createTextNode(h.subject || h.title || "")),
+    el("div", {class:"sub", text: `${h.kind} · ${h.from_name || ""} · ${fmt(h.received_at)} · ${h.customer || "Unassigned"}`}),
+    el("div", {class:"snip", text: h.snip || ""})))) : el("p", {class:"empty", text:"No matches."});
+}
+
+document.getElementById("ask-form").addEventListener("submit", async e => {
+  e.preventDefault(); const q = document.getElementById("ask-q").value.trim(); if (!q) return;
+  const out = document.getElementById("ask-out"); out.replaceChildren(el("p", {class:"empty", text:"Searching and reading sources"}));
+  try {
+    const a = await post("/api/ask", {question: q});
+    out.replaceChildren(el("div", {class:"panel"}, el("div", {class:"answer", text: a.answer})),
+      el("h2", {class:"sec", text:"Sources"}),
+      a.sources.length ? el("ol", {}, ...a.sources.map(s => el("li", {},
+        safeUrl(s.web_link) ? el("a", {href: safeUrl(s.web_link), target:"_blank", rel:"noopener noreferrer", text: s.subject || "Source"}) : document.createTextNode(s.subject || "Source"),
+        document.createTextNode(` · ${s.from || ""} · ${s.date} · ${s.kind}`)))) : el("p", {class:"empty", text:"No sources."}));
+  } catch (err) { out.replaceChildren(el("p", {class:"warnbox", text:`The question could not be answered (${err.message}).`})); }
+});
+document.getElementById("search-btn").addEventListener("click", async () => {
+  const q = document.getElementById("ask-q").value.trim(); if (!q) return;
+  document.getElementById("ask-out").replaceChildren(renderHits(await api(`/api/search?q=${encodeURIComponent(q)}`)));
+});
 
 async function loadSummary() {
-  const s = await api("/api/summary");
-  for (const k of ["open","p1","overdue","waiting"]) document.getElementById(`t-${k}`).textContent = s[k];
+  const s = await api("/api/summary"); TODAY = s.today;
+  for (const k of ["now","p1","overdue","escalate","open"]) document.getElementById(`t-${k}`).textContent = s[k];
   const m = s.mail || {};
-  document.getElementById("meta").textContent =
-    `${m.total || 0} emails indexed · ${m.pending || 0} awaiting analysis · ${m.failed || 0} failed · last run ${s.last_run ? new Date(s.last_run).toLocaleString("en-GB") : "never"}`;
-  const nav = document.getElementById("customers"); nav.replaceChildren();
-  const all = el("button", {class: "chip" + (state.customer ? "" : " active"), text: "All customers",
-    onclick: () => { state.customer = ""; loadSummary(); render(); }});
-  nav.append(all);
-  for (const [name, n] of Object.entries(s.by_customer)) {
-    nav.append(el("button", {class: "chip" + (state.customer === name ? " active" : ""), text: `${name} (${n})`,
-      onclick: () => { state.customer = state.customer === name ? "" : name; loadSummary(); render(); }}));
-  }
+  document.getElementById("meta").textContent = `${m.total || 0} emails and ${m.attachments || 0} attachments indexed · ${m.analysed || 0} analysed · ${m.pending || 0} queued · ${m.failed || 0} failed · last run ${s.last_run ? new Date(s.last_run).toLocaleString("en-GB") : "never"}`;
+  const host = document.getElementById("customers");
+  host.replaceChildren(el("button", {class: "chip" + (state.customer ? "" : " active"), text:"All customers", onclick: () => { state.customer = ""; reload(); }}),
+    ...Object.entries(s.by_customer).map(([name, n]) => el("button", {class: "chip" + (state.customer === name ? " active" : ""), text: `${name} (${n})`,
+      onclick: () => { state.customer = state.customer === name ? "" : name; reload(); }})));
 }
 
-async function loadDecisions() {
-  const rows = await api("/api/decisions");
-  const host = document.getElementById("decisions"); host.replaceChildren();
-  const filtered = rows.filter(r => !state.customer || (r.customer || "Unassigned") === state.customer);
-  const tbl = el("table", {}, el("thead", {}, el("tr", {}, ...["Date","Customer","Decision","Owner","Source"].map(h => el("th", {text:h})))));
-  const tb = el("tbody");
-  if (!filtered.length) tb.append(el("tr", {}, el("td", {colspan:"5", class:"empty", text:"No decisions recorded"})));
-  for (const r of filtered) {
-    const link = safeUrl(r.web_link);
-    tb.append(el("tr", {},
-      el("td", {text: fmtDate(r.received_at)}), el("td", {text: r.customer || "Unassigned"}),
-      el("td", {}, el("div", {text: r.title}), r.evidence ? el("div", {class:"sub", text: `“${r.evidence}”`}) : null),
-      el("td", {text: r.owner || ""}),
-      el("td", {}, link ? el("a", {href: link, target:"_blank", rel:"noopener noreferrer", text: r.subject || "Open"}) : document.createTextNode(r.subject || ""))));
-  }
-  tbl.append(tb); host.append(tbl);
+async function reload() {
+  await loadSummary();
+  board = await api("/api/board");
+  renderBoard();
+  if (state.tab === "brief") await renderBrief();
+  if (state.tab === "register") await renderRegister();
+  if (state.tab === "review") await renderReview();
 }
 
-async function load() {
-  tasks = await api("/api/tasks");
-  const cats = [...new Set(tasks.map(t => t.category).filter(Boolean))].sort();
-  const sel = document.getElementById("f-category"), cur = sel.value;
-  sel.replaceChildren(el("option", {value:"", text:"All categories"}), ...cats.map(c => el("option", {text:c})));
-  sel.value = cur;
-  render(); loadSummary();
-}
-
-document.querySelectorAll(".tile").forEach(n => n.addEventListener("click", () => {
-  state.quick = state.quick === n.dataset.quick ? "all" : n.dataset.quick; render(); }));
-["q","f-priority","f-type","f-category"].forEach(id => document.getElementById(id).addEventListener("input", render));
-document.getElementById("tab-board").onclick = () => {
-  document.getElementById("board").hidden = false; document.getElementById("decisions").hidden = true;
-  document.getElementById("tab-board").classList.add("on"); document.getElementById("tab-dec").classList.remove("on"); };
-document.getElementById("tab-dec").onclick = () => {
-  document.getElementById("board").hidden = true; document.getElementById("decisions").hidden = false;
-  document.getElementById("tab-dec").classList.add("on"); document.getElementById("tab-board").classList.remove("on"); loadDecisions(); };
-load();
-setInterval(load, 5 * 60 * 1000);
+document.querySelectorAll("nav.tabs button").forEach(b => b.addEventListener("click", () => {
+  state.tab = b.dataset.tab;
+  document.querySelectorAll("nav.tabs button").forEach(x => x.classList.toggle("on", x === b));
+  for (const t of ["brief","plan","board","register","ask","review"]) document.getElementById(`v-${t}`).hidden = t !== state.tab;
+  document.getElementById("filters").hidden = ["ask","review"].includes(state.tab);
+  reload();
+}));
+["q","f-type","f-priority"].forEach(id => document.getElementById(id).addEventListener("input", renderBoard));
+reload();
+setInterval(reload, 5 * 60 * 1000);
 </script>
 </body>
 </html>

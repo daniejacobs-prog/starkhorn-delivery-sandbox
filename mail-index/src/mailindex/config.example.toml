@@ -1,25 +1,27 @@
-# mailindex configuration. Copy to your data directory as config.toml
-# (mailindex init does this for you) and fill in the blanks.
-# This file holds no secrets: the Anthropic key lives in the macOS Keychain
-# and Microsoft tokens are cached in the Keychain by MSAL.
+# mailindex configuration. 'mailindex init' copies this to your data folder as
+# config.toml. It holds no secrets: the Anthropic key lives in the macOS
+# Keychain and Microsoft sign-in tokens are cached in the Keychain by MSAL.
 
 [graph]
-# From your Entra app registration (Starkhorn tenant). No client secret is used.
+# From your Entra app registration. No client secret is used.
 tenant_id = ""
 client_id = ""
-# Folders to skip entirely (display names, case-insensitive).
-exclude_folders = ["Junk Email", "Deleted Items", "Drafts", "Outbox",
-                   "Conversation History", "Sync Issues", "Conflicts",
-                   "Local Failures", "Server Failures", "RSS Feeds"]
+# Synced, ingested and analysed first (folder display names, case-insensitive).
+priority_folders = []
+# Skipped entirely. Everything else in the mailbox, Deleted Items included, is ingested.
+exclude_folders = ["Junk Email", "Drafts", "Outbox", "Conversation History",
+                   "Sync Issues", "Conflicts", "Local Failures", "Server Failures",
+                   "RSS Feeds", "RSS Subscriptions"]
 # How far back the first sync goes. 0 = the whole mailbox.
 backfill_days = 0
-# Folders synced, ingested and analysed first (display names, case-insensitive).
-priority_folders = []
+# Calendar window kept in sync for the daily brief.
+calendar_days_back = 14
+calendar_days_ahead = 30
 
 [me]
 name = "Your Name"
-# Every address that is you, including addresses in client tenants whose mail
-# is copied into this mailbox. Used to tell your actions from other people's.
+# Every address that is you, including client-tenant addresses whose mail is
+# copied into this mailbox. Used to separate your commitments from other people's.
 addresses = ["you@yourcompany.co.uk"]
 
 [internal]
@@ -30,41 +32,49 @@ domains = ["yourcompany.co.uk"]
 [anthropic]
 model = "claude-opus-5-5"
 effort = "medium"
-# 0 = analyse every email in the mailbox. Set N to limit to the last N days.
-# Run 'mailindex extract --dry-run' first to see the estimated cost.
-extract_since_days = 0
-max_body_chars = 20000
-concurrency = 4
-# Published list prices in USD per million tokens, used only for the
-# --dry-run estimate. Check current pricing before relying on it.
+# Hard ceiling on measured spend per day for the scheduled runs (the historical
+# backfill is run separately, with its own estimate and confirmation).
+daily_cap_usd = 20.0
+# Published list prices in USD per million tokens. Used for estimates and the cap.
 price_input_per_mtok = 4.00
 price_output_per_mtok = 20.00
+max_chars_per_email = 20000
+max_chars_per_request = 60000
+concurrency = 4
 
 [attachments]
-# Keep a local copy of every attachment (de-duplicated by content hash).
-store_files = true
-# How much extracted attachment text the model sees. The full text is always
-# kept locally and is searchable; only the model's view is capped.
+# How much attachment text the model sees per file. The full text is always
+# kept locally and is searchable. Large tables are summarised as a profile.
 max_chars_per_attachment = 15000
-max_chars_per_email = 40000
+
+[planning]
+# Open items from mail older than this leave the board (still searchable),
+# unless they are P1.
+board_days = 60
+# Flag items you are waiting on when nothing has come back for this many days.
+escalate_after_days = 5
+# People whose mail adds stakeholder weight (names or addresses).
+key_people = []
 
 [dashboard]
 port = 8765
 
-# Senders whose mail is filed as notifications without calling the model.
-# keep_sender_patterns override this (e.g. Planner due-date notices).
+# Optional: senders filed as notifications by rule, without a model call.
+# Empty means every email is analysed by the model.
 [noise]
-sender_patterns = ["no-reply", "noreply", "donotreply", "do-not-reply",
-                   "newsletter", "marketing", "mailer-daemon", "notifications@"]
-keep_sender_patterns = ["planner.office365.com"]
+sender_patterns = []
+keep_sender_patterns = []
 
 # One block per customer. A folder match wins over a domain match.
+# weight (0 to 2) is the stakeholder importance used in the priority score.
 [[customers]]
 name = "Client A"
 folders = ["Client A", "Client A Sent"]
 domains = ["client-a.org.uk"]
+weight = 2
 
 [[customers]]
 name = "Client B"
 folders = []
 domains = ["client-b.com"]
+weight = 1
