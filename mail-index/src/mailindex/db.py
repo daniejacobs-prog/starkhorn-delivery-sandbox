@@ -79,6 +79,30 @@ CREATE TABLE IF NOT EXISTS tasks (
 CREATE INDEX IF NOT EXISTS ix_tasks_status ON tasks(status);
 CREATE INDEX IF NOT EXISTS ix_tasks_customer ON tasks(customer);
 
+CREATE TABLE IF NOT EXISTS attachments (
+    id           TEXT PRIMARY KEY,                 -- Graph attachment id
+    message_id   TEXT REFERENCES messages(id),
+    name         TEXT,
+    content_type TEXT,
+    size         INTEGER,
+    is_inline    INTEGER DEFAULT 0,
+    kind         TEXT,                             -- fileAttachment | itemAttachment | referenceAttachment
+    sha256       TEXT,
+    path         TEXT,                             -- local copy, if stored
+    status       TEXT,                             -- extracted | native | unsupported | skipped_inline | skipped_small_image | reference_link | error
+    text         TEXT,
+    text_chars   INTEGER,
+    created_at   TEXT
+);
+CREATE INDEX IF NOT EXISTS ix_att_message ON attachments(message_id);
+CREATE INDEX IF NOT EXISTS ix_att_sha ON attachments(sha256);
+
+-- Full-text search over email and attachment text (kind = 'message' | 'attachment').
+CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(
+    kind UNINDEXED, ref_id UNINDEXED, message_id UNINDEXED, title, body,
+    tokenize = 'porter unicode61'
+);
+
 CREATE TABLE IF NOT EXISTS runs (
     id          INTEGER PRIMARY KEY AUTOINCREMENT,
     kind        TEXT,
@@ -103,12 +127,37 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
+    _migrate(conn)
     if new:
         try:
             path.chmod(0o600)
         except OSError:
             pass
     return conn
+
+
+NEW_MESSAGE_COLUMNS = {
+    "is_priority": "INTEGER DEFAULT 0",
+    "attachments_status": "TEXT DEFAULT 'none'",   # none | pending | done
+    "attachments_error": "TEXT",
+    "batch_id": "TEXT",
+}
+
+
+def _migrate(conn: sqlite3.Connection) -> None:
+    have = {r["name"] for r in conn.execute("PRAGMA table_info(messages)")}
+    for col, decl in NEW_MESSAGE_COLUMNS.items():
+        if col not in have:
+            conn.execute(f"ALTER TABLE messages ADD COLUMN {col} {decl}")
+    conn.execute("CREATE INDEX IF NOT EXISTS ix_messages_priority ON messages(is_priority, received_at)")
+    conn.commit()
+
+
+def index_text(conn: sqlite3.Connection, kind: str, ref_id: str, message_id: str,
+               title: str, body: str) -> None:
+    conn.execute("DELETE FROM search WHERE kind = ? AND ref_id = ?", (kind, ref_id))
+    conn.execute("INSERT INTO search(kind, ref_id, message_id, title, body) VALUES (?,?,?,?,?)",
+                 (kind, ref_id, message_id, title or "", body or ""))
 
 
 def log_run(conn: sqlite3.Connection, kind: str, started: str, detail: str) -> None:

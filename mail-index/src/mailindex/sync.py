@@ -9,7 +9,7 @@ from typing import Any
 
 from .classify import resolve_customer, is_noise
 from .config import Config
-from .db import now_iso
+from .db import index_text, now_iso
 from .graph import GraphClient, GraphError
 
 SELECT = ",".join([
@@ -44,6 +44,8 @@ def upsert_message(conn: sqlite3.Connection, cfg: Config, folder: dict, m: dict[
     body, truncated = _clean_body((m.get("body") or {}).get("content", ""), cfg.max_body_chars)
     is_from_me = int(from_addr.lower() in cfg.my_addresses_lower)
     customer, source = resolve_customer(cfg, folder, from_addr, to + cc)
+    priority = int(is_priority_folder(cfg, folder))
+    has_att = int(bool(m.get("hasAttachments")))
     noise = is_noise(cfg, from_addr)
     existing = conn.execute(
         "SELECT extraction_status FROM messages WHERE id = ?", (m["id"],)
@@ -54,11 +56,15 @@ def upsert_message(conn: sqlite3.Connection, cfg: Config, folder: dict, m: dict[
         INSERT INTO messages (id, folder_id, conversation_id, internet_message_id, subject,
             from_address, from_name, to_addresses, cc_addresses, received_at, sent_at,
             body_text, body_truncated, web_link, has_attachments, importance, is_from_me,
-            deleted, customer, customer_source, is_noise, category, extraction_status, updated_at)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?)
+            deleted, customer, customer_source, is_noise, category, extraction_status, updated_at,
+            is_priority, attachments_status)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,0,?,?,?,?,?,?,?,?)
         ON CONFLICT(id) DO UPDATE SET
             folder_id=excluded.folder_id, subject=excluded.subject, body_text=excluded.body_text,
             body_truncated=excluded.body_truncated, web_link=excluded.web_link, deleted=0,
+            is_priority=excluded.is_priority, has_attachments=excluded.has_attachments,
+            attachments_status=CASE WHEN messages.attachments_status='done' THEN 'done'
+                                    ELSE excluded.attachments_status END,
             customer=CASE WHEN messages.customer_source='model' AND excluded.customer_source='none'
                           THEN messages.customer ELSE excluded.customer END,
             customer_source=CASE WHEN messages.customer_source='model' AND excluded.customer_source='none'
@@ -69,11 +75,18 @@ def upsert_message(conn: sqlite3.Connection, cfg: Config, folder: dict, m: dict[
             m["id"], folder["id"], m.get("conversationId"), m.get("internetMessageId"),
             m.get("subject") or "", from_addr, from_name, json.dumps(to), json.dumps(cc),
             m.get("receivedDateTime"), m.get("sentDateTime"), body, int(truncated),
-            m.get("webLink"), int(bool(m.get("hasAttachments"))), m.get("importance"),
+            m.get("webLink"), has_att, m.get("importance"),
             is_from_me, customer, source, int(noise), "Notification" if noise else None,
-            status, now_iso(),
+            status, now_iso(), priority, "pending" if has_att else "none",
         ),
     )
+    index_text(conn, "message", m["id"], m["id"], m.get("subject") or "",
+               f"{from_name} {from_addr}\n{body}")
+
+
+def is_priority_folder(cfg: Config, folder: dict) -> bool:
+    names = {n.lower() for n in cfg.priority_folders}
+    return any(part.lower() in names for part in folder.get("path", "").split("/"))
 
 
 def _excluded(cfg: Config, folder: dict) -> bool:
@@ -133,7 +146,9 @@ def sync_folder(conn: sqlite3.Connection, cfg: Config, client: GraphClient, fold
 def sync_all(conn: sqlite3.Connection, cfg: Config, client: GraphClient,
              full: bool = False, log=print) -> dict[str, int]:
     totals = {"folders": 0, "upserted": 0, "removed": 0}
-    for folder in client.list_folders():
+    folders = [f for f in client.list_folders() if not _excluded(cfg, f)]
+    folders.sort(key=lambda f: not is_priority_folder(cfg, f))  # priority folders first
+    for folder in folders:
         if _excluded(cfg, folder):
             continue
         c = sync_folder(conn, cfg, client, folder, full=full)

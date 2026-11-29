@@ -109,6 +109,21 @@ class GraphClient:
             return resp.json()
         raise GraphError(429, "Throttled repeatedly by Microsoft Graph")
 
+    def get_bytes(self, url: str) -> bytes:
+        """Raw content (e.g. a large attachment's $value)."""
+        if not url.startswith("http"):
+            url = GRAPH + url
+        for attempt in range(6):
+            resp = self._session.get(url, headers={"Authorization": f"Bearer {self._token_provider()}"},
+                                     timeout=300)
+            if resp.status_code in (429, 503, 504):
+                time.sleep(min(int(resp.headers.get("Retry-After", 2 ** attempt)), 120))
+                continue
+            if resp.status_code >= 400:
+                raise GraphError(resp.status_code, resp.text)
+            return resp.content
+        raise GraphError(429, "Throttled repeatedly by Microsoft Graph")
+
     def paged(self, url: str, params: dict | None = None) -> Iterator[dict[str, Any]]:
         page = self.get(url, params)
         while True:

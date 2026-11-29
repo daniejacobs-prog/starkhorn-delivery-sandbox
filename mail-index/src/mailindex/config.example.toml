@@ -13,6 +13,8 @@ exclude_folders = ["Junk Email", "Deleted Items", "Drafts", "Outbox",
                    "Local Failures", "Server Failures", "RSS Feeds"]
 # How far back the first sync goes. 0 = the whole mailbox.
 backfill_days = 0
+# Folders synced, ingested and analysed first (display names, case-insensitive).
+priority_folders = []
 
 [me]
 name = "Your Name"
@@ -28,15 +30,23 @@ domains = ["yourcompany.co.uk"]
 [anthropic]
 model = "claude-opus-5-5"
 effort = "medium"
-# Only mail received in the last N days is sent for extraction by default.
-# Raise it (or pass --since-days) to process older mail. Run with --dry-run first.
-extract_since_days = 30
+# 0 = analyse every email in the mailbox. Set N to limit to the last N days.
+# Run 'mailindex extract --dry-run' first to see the estimated cost.
+extract_since_days = 0
 max_body_chars = 20000
 concurrency = 4
 # Published list prices in USD per million tokens, used only for the
 # --dry-run estimate. Check current pricing before relying on it.
 price_input_per_mtok = 4.00
 price_output_per_mtok = 20.00
+
+[attachments]
+# Keep a local copy of every attachment (de-duplicated by content hash).
+store_files = true
+# How much extracted attachment text the model sees. The full text is always
+# kept locally and is searchable; only the model's view is capped.
+max_chars_per_attachment = 15000
+max_chars_per_email = 40000
 
 [dashboard]
 port = 8765

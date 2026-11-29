@@ -59,6 +59,10 @@ class Config:
     noise_sender_patterns: list[str]
     keep_sender_patterns: list[str]
     customers: list[Customer]
+    priority_folders: list[str] = field(default_factory=list)
+    store_attachment_files: bool = True
+    max_attachment_chars: int = 15000
+    max_total_attachment_chars: int = 40000
 
     @property
     def my_addresses_lower(self) -> set[str]:
@@ -109,7 +113,7 @@ def load_config(path: Path | None = None) -> Config:
         internal_domains=[d.lower() for d in internal.get("domains", [])],
         model=a.get("model", "claude-opus-5-5"),
         effort=a.get("effort", "medium"),
-        extract_since_days=int(a.get("extract_since_days", 30)),
+        extract_since_days=int(a.get("extract_since_days", 0)),
         max_body_chars=int(a.get("max_body_chars", 20000)),
         concurrency=int(a.get("concurrency", 4)),
         price_input_per_mtok=float(a.get("price_input_per_mtok", 4.0)),
@@ -118,6 +122,10 @@ def load_config(path: Path | None = None) -> Config:
         noise_sender_patterns=[p.lower() for p in noise.get("sender_patterns", [])],
         keep_sender_patterns=[p.lower() for p in noise.get("keep_sender_patterns", [])],
         customers=customers,
+        priority_folders=list(g.get("priority_folders", [])),
+        store_attachment_files=bool(raw.get("attachments", {}).get("store_files", True)),
+        max_attachment_chars=int(raw.get("attachments", {}).get("max_chars_per_attachment", 15000)),
+        max_total_attachment_chars=int(raw.get("attachments", {}).get("max_chars_per_email", 40000)),
     )
 
 
