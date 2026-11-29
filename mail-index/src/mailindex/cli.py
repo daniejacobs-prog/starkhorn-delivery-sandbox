@@ -1,11 +1,13 @@
 """mailindex: a local intelligence system for one Microsoft 365 mailbox.
 
-Commands: init, login, sync, analyse, backfill, collect, run, brief, serve, open, status, install-launchd
+Commands: init, login, doctor, sync, analyse, backfill, collect, run, brief, serve, open,
+status, backup, install-launchd, uninstall-launchd
 """
 
 from __future__ import annotations
 
 import argparse
+import logging
 import plistlib
 import shutil
 import subprocess
@@ -13,8 +15,8 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from . import analyse, assist, attachments, db, graph, planning, sync
-from .config import data_dir, load_config, write_example_config
+from . import analyse, assist, attachments, db, graph, ops, planning, sync
+from .config import config_path, data_dir, load_config, write_example_config
 
 LABELS = {
     "run": "uk.co.starkhorn.mailindex.run",
@@ -25,6 +27,10 @@ LABELS = {
 
 def _client(cfg):
     return graph.GraphClient(graph.TokenProvider(cfg))
+
+
+def _log():
+    return ops.setup_logging().info
 
 
 def _ingest(conn, cfg, log=print) -> dict:
@@ -125,11 +131,16 @@ def cmd_run(a):
     """The scheduled job: ingest, collect finished batches, analyse recent mail within the daily cap, plan.
     Each stage is isolated: a failure in one is logged and the others still run."""
     cfg, conn = load_config(), db.connect()
+    log = _log()
     stages = [
-        ("ingest", lambda: _ingest(conn, cfg)),
-        ("batches", lambda: analyse.collect_batches(conn, cfg)),
-        ("analysis", lambda: analyse.run_sync(conn, cfg, limit_units=a.limit, recent_days=cfg.run_recent_days)),
+        ("ingest", lambda: _ingest(conn, cfg, log=log)),
+        ("batches", lambda: analyse.collect_batches(conn, cfg, log=log)),
+        (
+            "analysis",
+            lambda: analyse.run_sync(conn, cfg, limit_units=a.limit, recent_days=cfg.run_recent_days, log=log),
+        ),
         ("planning", lambda: _plan(conn, cfg)),
+        ("backup", lambda: str(ops.backup(conn) or "already done today")),
     ]
     with db.single_instance():
         started = db.now_iso()
@@ -142,12 +153,13 @@ def cmd_run(a):
             except Exception as exc:
                 conn.rollback()
                 res[name] = f"failed: {type(exc).__name__}: {exc}"[:300]
+                logging.getLogger("mailindex").exception("stage %s failed", name)
         older = conn.execute(
             "SELECT COUNT(*) FROM messages WHERE extraction_status = 'pending' AND deleted = 0"
         ).fetchone()[0]
         res["queued_for_backfill_or_next_run"] = older
         db.log_run(conn, "run", started, str(res))
-    print(f"{db.now_iso()} {res}", flush=True)
+    log(f"run finished: {res}")
 
 
 def cmd_brief(a):
@@ -202,6 +214,32 @@ def cmd_status(_a):
         print(f"  {r['finished_at']} {r['kind']}: {r['detail'][:300]}")
 
 
+def cmd_doctor(a):
+    cfg = load_config() if config_path().exists() else None
+    conn = db.connect()
+    client = _client(cfg) if cfg and cfg.tenant_id and not a.offline else None
+    check = ops.doctor(cfg, conn, client, online=not a.offline)
+    print(check.report())
+    if not check.ok:
+        raise SystemExit(1)
+
+
+def cmd_backup(_a):
+    path = ops.backup(db.connect(), force=True)
+    print(f"Backup written: {path}")
+
+
+def cmd_uninstall_launchd(_a):
+    uid = subprocess.run(["id", "-u"], capture_output=True, text=True).stdout.strip()
+    for label in LABELS.values():
+        path = Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
+        if path.exists():
+            subprocess.run(["launchctl", "bootout", f"gui/{uid}", str(path)], capture_output=True)
+            path.unlink()
+            print(f"Removed {label}")
+    print("Your data folder was not touched.")
+
+
 def cmd_install_launchd(a):
     if sys.platform != "darwin":
         raise SystemExit("install-launchd is for macOS.")
@@ -239,6 +277,13 @@ def main(argv: list[str] | None = None) -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init", help="create the data folder and config").set_defaults(fn=cmd_init)
     sub.add_parser("login", help="sign in to Microsoft 365 (device code)").set_defaults(fn=cmd_login)
+    dr = sub.add_parser("doctor", help="check the whole setup and say how to fix problems")
+    dr.add_argument("--offline", action="store_true", help="skip the Microsoft 365 check")
+    dr.set_defaults(fn=cmd_doctor)
+    sub.add_parser("backup", help="write a database backup now").set_defaults(fn=cmd_backup)
+    sub.add_parser("uninstall-launchd", help="remove the scheduled jobs (keeps your data)").set_defaults(
+        fn=cmd_uninstall_launchd
+    )
     sub.add_parser("sync", help="ingest mail, calendar and attachments (no model calls)").set_defaults(fn=cmd_sync)
     an = sub.add_parser("analyse", help="analyse queued mail now, at standard prices")
     an.add_argument("--limit", type=int, default=None, help="maximum requests (conversation chunks)")

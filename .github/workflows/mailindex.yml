@@ -1,0 +1,31 @@
+# Tests, lint and type checks for mail-index on Linux and macOS.
+# Actions pinned to full commit SHAs and dependencies installed from hash-locked
+# files, per this repository's security gates.
+name: mailindex
+on:
+  pull_request:
+    paths: ["mail-index/**", ".github/workflows/mailindex.yml"]
+  push:
+    branches: ["claude/**"]
+    paths: ["mail-index/**", ".github/workflows/mailindex.yml"]
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: mail-index
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: python3 --version && python3 -m venv .venv
+      - run: .venv/bin/python -m pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+      - run: .venv/bin/python -m pip install --no-deps -e .
+      - run: .venv/bin/ruff check src tests
+      - run: .venv/bin/ruff format --check src tests
+      - run: .venv/bin/mypy src
+      - run: .venv/bin/pytest

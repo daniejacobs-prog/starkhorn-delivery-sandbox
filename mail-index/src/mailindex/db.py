@@ -218,10 +218,27 @@ def connect(path: Path | None = None) -> sqlite3.Connection:
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA busy_timeout = 30000")
     conn.executescript(SCHEMA)
+    migrate(conn)
     if new:
         with contextlib.suppress(OSError):
             path.chmod(0o600)
     return conn
+
+
+SCHEMA_VERSION = 1
+# Future schema changes: add an entry {version: [SQL, ...]}; they run once, in order.
+MIGRATIONS: dict[int, list[str]] = {}
+
+
+def migrate(conn: sqlite3.Connection) -> None:
+    current = conn.execute("PRAGMA user_version").fetchone()[0]
+    if current > SCHEMA_VERSION:
+        raise SystemExit(f"This database was written by a newer mailindex (schema {current}). Upgrade first.")
+    for version in range(max(current, 0) + 1, SCHEMA_VERSION + 1):
+        for stmt in MIGRATIONS.get(version, []):
+            conn.execute(stmt)
+        conn.execute(f"PRAGMA user_version = {int(version)}")
+    conn.commit()
 
 
 @contextmanager

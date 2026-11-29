@@ -74,55 +74,77 @@ At the configured list prices (Claude Opus 5.5: USD 4 input, USD 20 output per m
 - Input: about 4 characters per token for the new email text, the summaries of earlier messages, each attachment not analysed before (capped per file), and images (roughly 1,200 to 1,600 tokens each). Until measured, the estimate also assumes 900 output tokens per email.
 - `mailindex backfill --dry-run` and `mailindex analyse --dry-run` print the estimate for your actual mailbox before anything is spent. After about 50 analysed emails, estimates switch to measured averages.
 
-## One-off setup (about 20 minutes)
+## Setup (about 15 minutes)
 
-### 1. Register the app in your Microsoft 365 tenant
+Three scripted steps. Each is safe to re-run.
 
-The system runs on its own schedule on your Mac, so it needs its own sign-in to your mailbox. In the Entra admin centre (entra.microsoft.com):
+### 1. Install on the Mac
 
-1. App registrations > New registration. Name it `Mail Intelligence`, single tenant, no redirect URI.
-2. Authentication > Advanced settings > **Allow public client flows: Yes**. Save.
-3. API permissions > Add > Microsoft Graph > **Delegated**: `Mail.Read`, `Calendars.Read`, `User.Read`, `offline_access`. Grant admin consent.
-4. Copy the **Application (client) ID** and **Directory (tenant) ID**.
-
-No client secret is created, and delegated permissions can only reach the mailbox of whoever signs in. (Application permissions would reach every mailbox in the tenant, which is why they are not used.)
-
-### 2. Install
-
-Needs Python 3.11 or later.
+Needs Python 3.11 or later (`brew install python@3.12` if `python3 --version` is older).
 
 ```bash
 git clone -b claude/relaxed-hypatia-xk5k4r https://github.com/daniejacobs-prog/starkhorn-delivery-sandbox.git
 cd starkhorn-delivery-sandbox/mail-index
-python3 -m venv ~/.mailindex-venv
-~/.mailindex-venv/bin/pip install .
-mkdir -p ~/bin && ln -sf ~/.mailindex-venv/bin/mailindex ~/bin/mailindex   # ~/bin must be on your PATH
-mailindex init
+scripts/install-macos.sh path/to/your/config.toml
 ```
 
-### 3. Configure
+The installer creates a private virtual environment from hash-pinned dependencies
+(`requirements.lock`), links `mailindex` into `~/bin`, creates the data folder
+`~/Library/Application Support/StarkhornMailIndex/` (owner-only), installs your
+config, asks for your Anthropic API key and stores it in the macOS Keychain
+(typing hidden), then runs `mailindex doctor --offline`.
 
-Edit `~/Library/Application Support/StarkhornMailIndex/config.toml`: the two IDs, your addresses (including client-tenant addresses whose mail is copied into this mailbox), priority folders, customers with their folders, domains and weights, and any key people.
-
-### 4. Store the Anthropic API key in the Keychain
+### 2. Register the app in your Microsoft 365 tenant
 
 ```bash
-security add-generic-password -s mailindex-anthropic -a api -w
+brew install azure-cli          # once
+scripts/register-entra-app.sh   # creates "Mail Intelligence" and writes the IDs into config.toml
 ```
 
-### 5. First run
+The script registers a public-client app (device-code sign-in, no client secret)
+with delegated, read-only Microsoft Graph permissions: `Mail.Read`,
+`Calendars.Read`, `User.Read`, `offline_access`. It looks the permission IDs up
+in your tenant rather than hard-coding them, and grants admin consent (your
+account needs the role to do that). Delegated permissions only reach the mailbox
+of whoever signs in; application permissions would reach every mailbox in the
+tenant, which is why they are not used.
+
+Prefer the portal? In entra.microsoft.com: App registrations > New registration
+(single tenant, no redirect URI); Authentication > Allow public client flows:
+Yes; API permissions > Microsoft Graph > Delegated: the four above; Grant admin
+consent. Copy the Application (client) ID and Directory (tenant) ID into the
+`[graph]` section of `config.toml`.
+
+### 3. Sign in, check, run
 
 ```bash
 mailindex login                 # device code: open the link, enter the code, sign in
+mailindex doctor                # every check should say OK, including your folder names
 mailindex sync                  # every folder, attachment and the calendar window; resumable
-mailindex analyse --limit 20    # a small sample at standard prices: check the quality on the board
-mailindex open                  # opens the dashboard
-mailindex backfill --dry-run    # cost estimate for everything else
+mailindex analyse --limit 20    # a small sample at standard prices: check the quality
+mailindex open                  # the dashboard
+mailindex backfill --dry-run    # estimate for everything else
 mailindex backfill              # submit the backlog at half price
 mailindex install-launchd --load
 ```
 
-The scheduled job (`mailindex run`, every 30 minutes) syncs, collects finished batches, analyses the last 7 days of mail within the daily cap and replans. Each stage is isolated, so one failure does not stop the others. A notification with the brief arrives at 07:40 on weekdays. If `mailindex status` ever shows older mail queued (for example after a batch expired), run `mailindex backfill` again.
+The scheduled job (`mailindex run`, every 30 minutes) syncs, collects finished
+batches, analyses the last 7 days of mail within the daily cap, replans and takes
+the daily backup. Each stage is isolated, so one failure does not stop the
+others. A notification with the brief arrives at 07:40 on weekdays. If
+`mailindex status` shows older mail queued (for example after a batch expired),
+run `mailindex backfill` again.
+
+## Operations
+
+| Need | How |
+|---|---|
+| Is everything healthy? | `mailindex doctor` (configuration, folder names, sign-in, API key, database integrity, last run, disk space, scheduled jobs) |
+| Logs | `~/Library/Application Support/StarkhornMailIndex/logs/` (`mailindex.log` rotates at 5 MB, 5 kept) |
+| Backups | Taken daily by the scheduled run, 7 kept, in `.../StarkhornMailIndex/backups/`; `mailindex backup` takes one now. Restore by stopping the jobs and copying a backup over `mailindex.db` |
+| Upgrade | `git pull`, then `scripts/install-macos.sh`. The database schema is versioned and migrates itself; an older program refuses a newer database |
+| Stop | `mailindex uninstall-launchd` (your data stays) |
+| Remove everything | `mailindex uninstall-launchd`, then delete the data folder, `~/.mailindex-venv`, the Keychain item `mailindex-anthropic` and the app registration |
 
 ## Commands
 
@@ -130,6 +152,7 @@ The scheduled job (`mailindex run`, every 30 minutes) syncs, collects finished b
 |---|---|
 | `init` | Create the data folder and config |
 | `login` | Sign in to Microsoft 365 |
+| `doctor [--offline]` | Check the whole setup; each failure comes with its fix |
 | `sync` | Ingest mail, attachments and calendar; replan. No model calls |
 | `analyse [--limit N] [--dry-run]` | Analyse queued mail now at standard prices |
 | `backfill [--dry-run]` | Submit the whole backlog to the Batches API at half price |
@@ -138,7 +161,8 @@ The scheduled job (`mailindex run`, every 30 minutes) syncs, collects finished b
 | `brief [--notify]` | Print the daily intelligence brief |
 | `serve` / `open` | Run the dashboard / open it in your browser |
 | `status` | Counts, spend today, folder errors, recent runs |
-| `install-launchd [--load]` | Schedule runs, the brief and the dashboard |
+| `install-launchd [--load]` / `uninstall-launchd` | Add or remove the scheduled run, brief and dashboard |
+| `backup` | Write a database backup now |
 
 ## Security and data handling
 
@@ -159,11 +183,26 @@ The scheduled job (`mailindex run`, every 30 minutes) syncs, collects finished b
 - Updates arrive by polling every 30 minutes. Graph change notifications need a public HTTPS endpoint, which a laptop does not have.
 - Meeting proposals are not generated; the brief links meetings to open items for each customer instead.
 
-## Development
+## Development and quality gates
 
 ```bash
-pip install -e ".[test]"
-pytest
+python3 -m venv .venv
+.venv/bin/pip install --require-hashes -r requirements.lock -r requirements-dev.lock
+.venv/bin/pip install --no-deps -e .
+.venv/bin/ruff check src tests && .venv/bin/ruff format --check src tests
+.venv/bin/mypy src
+.venv/bin/pytest
 ```
 
-Tests use fictional data and fake Graph and Claude clients; they make no network calls.
+- Tests use fictional data and fake Graph and Claude clients; they make no network
+  calls, except one that points the real Anthropic SDK at a closed local port to
+  prove the request shape is accepted.
+- CI (`.github/workflows/mailindex.yml`) runs the same steps on Linux and macOS
+  for every pull request and push to `claude/**` branches. The repository's
+  security workflow (semgrep, trivy, gitleaks) runs on pull requests.
+- Dependencies are pinned with hashes for all platforms (`uv pip compile
+  --universal --generate-hashes`). To update: edit `pyproject.toml` or
+  `requirements-dev.in`, regenerate the lock files, run `pip-audit -r
+  requirements.lock`, and run the tests.
+- The scripts in `scripts/` pass `shellcheck`. They have not been run against a
+  live tenant or Mac from this repository's CI.
