@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mail Actions Board</title>
+<style>
+:root {
+  --bg: #f6f7f9; --panel: #ffffff; --ink: #1c2330; --muted: #5d6778; --line: #dde1e8;
+  --accent: #0f6e6e; --p1: #b42318; --p1-bg: #fde8e6; --p2: #9a5b00; --p2-bg: #fdf1dc;
+  --p3: #475467; --p3-bg: #eef0f4; --drop: #e3f2f2; --chip: #eef3f3;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #12161d; --panel: #1b212b; --ink: #e6e9ef; --muted: #9aa4b5; --line: #2c3441;
+    --accent: #5cc2c2; --p1: #ff8a7a; --p1-bg: #3a1f1c; --p2: #f2b65a; --p2-bg: #3a2e18;
+    --p3: #b4bccb; --p3-bg: #262d39; --drop: #1f3333; --chip: #22302f;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #12161d; --panel: #1b212b; --ink: #e6e9ef; --muted: #9aa4b5; --line: #2c3441;
+  --accent: #5cc2c2; --p1: #ff8a7a; --p1-bg: #3a1f1c; --p2: #f2b65a; --p2-bg: #3a2e18;
+  --p3: #b4bccb; --p3-bg: #262d39; --drop: #1f3333; --chip: #22302f;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--bg); color: var(--ink);
+  font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+header { padding: 16px 20px 8px; display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: baseline; }
+h1 { font-size: 20px; margin: 0; }
+.meta { color: var(--muted); font-size: 12px; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 8px 20px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px 14px; cursor: pointer; }
+.tile .n { font-size: 26px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.tile .l { color: var(--muted); font-size: 12px; }
+.tile.alert .n { color: var(--p1); }
+.tile.active { outline: 2px solid var(--accent); }
+.customers { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px 20px 0; }
+.chip { background: var(--chip); border: 1px solid var(--line); border-radius: 999px; padding: 3px 10px;
+  font-size: 12px; cursor: pointer; color: var(--ink); }
+.chip.active { background: var(--accent); color: var(--panel); border-color: var(--accent); }
+.controls { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 20px; align-items: center; }
+select, input[type=search] { background: var(--panel); color: var(--ink); border: 1px solid var(--line);
+  border-radius: 8px; padding: 6px 8px; font: inherit; }
+input[type=search] { min-width: 220px; flex: 1; max-width: 360px; }
+.tabs { margin-left: auto; display: flex; gap: 4px; }
+.tabs button { background: none; border: 1px solid var(--line); color: var(--ink); border-radius: 8px;
+  padding: 6px 12px; cursor: pointer; font: inherit; }
+.tabs button.on { background: var(--ink); color: var(--panel); }
+.board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; padding: 0 20px 24px; align-items: start; }
+.col { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; min-height: 200px; display: flex; flex-direction: column; }
+.col h2 { font-size: 13px; margin: 0; padding: 10px 12px; border-bottom: 1px solid var(--line);
+  display: flex; justify-content: space-between; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.col .cards { padding: 8px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+.col.over { background: var(--drop); }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--bg); cursor: grab; }
+.card.low { border-style: dashed; }
+.card .top { display: flex; gap: 6px; align-items: center; margin-bottom: 4px; flex-wrap: wrap; }
+.badge { font-size: 11px; font-weight: 650; border-radius: 4px; padding: 1px 6px; }
+.P1 { color: var(--p1); background: var(--p1-bg); }
+.P2 { color: var(--p2); background: var(--p2-bg); }
+.P3 { color: var(--p3); background: var(--p3-bg); }
+.type { font-size: 11px; color: var(--muted); }
+.title { font-weight: 600; }
+.sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+.overdue { color: var(--p1); font-weight: 600; }
+details { margin-top: 6px; font-size: 12px; }
+details p { margin: 4px 0; }
+.quote { border-left: 3px solid var(--line); padding-left: 8px; color: var(--muted); }
+.msg { white-space: pre-wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 6px 8px; }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
+.row button, .row a { font: inherit; font-size: 12px; color: var(--accent); background: none; border: 1px solid var(--line);
+  border-radius: 6px; padding: 3px 8px; cursor: pointer; text-decoration: none; }
+table { width: calc(100% - 40px); margin: 0 20px 24px; border-collapse: collapse; background: var(--panel);
+  border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+th, td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); vertical-align: top; font-size: 13px; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; }
+.empty { color: var(--muted); padding: 8px; font-size: 12px; }
+@media (max-width: 900px) {
+  .board { grid-template-columns: 1fr; padding: 0 16px 24px; }
+  .tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); padding: 8px 16px; }
+  header, .controls, .customers { padding-left: 16px; padding-right: 16px; }
+  .tabs { margin-left: 0; }
+  table { width: calc(100% - 32px); margin: 0 16px 24px; display: block; overflow-x: auto; }
+}
+</style>
+</head>
+<body>
+<header>
+  <h1>Mail actions</h1>
+  <span class="meta" id="meta">Loading</span>
+</header>
+<section class="tiles">
+  <div class="tile" data-quick="all"><div class="n" id="t-open">0</div><div class="l">Open actions</div></div>
+  <div class="tile alert" data-quick="p1"><div class="n" id="t-p1">0</div><div class="l">P1</div></div>
+  <div class="tile alert" data-quick="overdue"><div class="n" id="t-overdue">0</div><div class="l">Overdue</div></div>
+  <div class="tile" data-quick="waiting"><div class="n" id="t-waiting">0</div><div class="l">Waiting on others</div></div>
+</section>
+<nav class="customers" id="customers" aria-label="Customers"></nav>
+<section class="controls">
+  <input type="search" id="q" placeholder="Search actions, owners, subjects" aria-label="Search">
+  <select id="f-priority" aria-label="Priority"><option value="">All priorities</option><option>P1</option><option>P2</option><option>P3</option></select>
+  <select id="f-type" aria-label="Type">
+    <option value="">All types</option><option value="my_action">My action</option>
+    <option value="needs_reply">Needs reply</option><option value="assigned_to_others">Assigned to others</option>
+    <option value="risk">Risk</option>
+  </select>
+  <select id="f-category" aria-label="Category"><option value="">All categories</option></select>
+  <div class="tabs"><button id="tab-board" class="on">Board</button><button id="tab-dec">Decisions</button></div>
+</section>
+<main id="board" class="board"></main>
+<main id="decisions" hidden></main>
+
+<script>
+const TOKEN = {{ token|tojson }};
+const COLS = [["todo","To do"],["in_progress","In progress"],["waiting","Waiting on others"],["done","Done (14 days)"]];
+const TYPE_LABEL = {my_action:"My action", needs_reply:"Needs reply", assigned_to_others:"Assigned to others", risk:"Risk", decision:"Decision"};
+let tasks = [], state = {customer:"", quick:"all"};
+const today = new Date().toISOString().slice(0,10);
+const el = (tag, attrs={}, ...kids) => {
+  const n = document.createElement(tag);
+  for (const [k,v] of Object.entries(attrs)) {
+    if (k === "class") n.className = v; else if (k === "text") n.textContent = v;
+    else if (k.startsWith("on")) n.addEventListener(k.slice(2), v); else n.setAttribute(k, v);
+  }
+  for (const k of kids) if (k) n.append(k);
+  return n;
+};
+const safeUrl = u => (typeof u === "string" && /^https:\/\//i.test(u)) ? u : null;
+const fmtDate = s => s ? new Date(s).toLocaleDateString("en-GB", {day:"numeric", month:"short"}) : "";
+
+async function api(path, opts={}) {
+  const r = await fetch(path, {...opts, headers: {"Content-Type":"application/json", "X-Token": TOKEN, ...(opts.headers||{})}});
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+async function patch(id, body) {
+  await api(`/api/tasks/${id}`, {method:"PATCH", body: JSON.stringify(body)});
+  const t = tasks.find(x => x.id === id); Object.assign(t, body); render(); loadSummary();
+}
+
+function matches(t) {
+  const q = document.getElementById("q").value.trim().toLowerCase();
+  const p = document.getElementById("f-priority").value, ty = document.getElementById("f-type").value,
+        c = document.getElementById("f-category").value;
+  if (state.customer && (t.customer || "Unassigned") !== state.customer) return false;
+  if (p && t.priority !== p) return false;
+  if (ty && t.type !== ty) return false;
+  if (c && t.category !== c) return false;
+  if (state.quick === "p1" && t.priority !== "P1") return false;
+  if (state.quick === "overdue" && !(t.due_date && t.due_date < today && t.status !== "done")) return false;
+  if (state.quick === "waiting" && t.status !== "waiting") return false;
+  if (q && ![t.title, t.owner, t.subject, t.customer, t.from_name].join(" ").toLowerCase().includes(q)) return false;
+  return true;
+}
+
+function card(t) {
+  const overdue = t.due_date && t.due_date < today && t.status !== "done";
+  const link = safeUrl(t.web_link);
+  const prio = el("select", {"aria-label":"Priority", onchange: e => patch(t.id, {priority: e.target.value})},
+    ...["P1","P2","P3"].map(p => { const o = el("option", {text:p}); if (p === t.priority) o.selected = true; return o; }));
+  const det = el("details", {},
+    el("summary", {text: "Details"}),
+    t.summary ? el("p", {text: t.summary}) : null,
+    t.evidence ? el("p", {class:"quote", text: `“${t.evidence}”`}) : null,
+    el("p", {class:"sub", text: `${t.from_name || t.from_address || ""} · ${fmtDate(t.received_at)} · ${t.subject || ""}`}),
+    t.suggested_message ? el("p", {class:"msg", text: t.suggested_message}) : null,
+    t.done_reason ? el("p", {class:"sub", text: t.done_reason}) : null,
+    t.source_deleted ? el("p", {class:"sub", text: "Source email has been deleted or moved out of the index."}) : null,
+    el("div", {class:"row"},
+      prio,
+      link ? el("a", {href: link, target:"_blank", rel:"noopener noreferrer", text:"Open email"}) : null,
+      t.suggested_message ? el("button", {text:"Copy reply", onclick: () => navigator.clipboard.writeText(t.suggested_message)}) : null,
+      t.status !== "done" ? el("button", {text:"Mark done", onclick: () => patch(t.id, {status:"done"})}) : null));
+  const c = el("article", {class: "card" + (t.confidence === "low" ? " low" : ""), draggable: "true",
+                            ondragstart: e => e.dataTransfer.setData("text/plain", String(t.id))},
+    el("div", {class:"top"},
+      el("span", {class:`badge ${t.priority}`, text: t.priority}),
+      el("span", {class:"type", text: TYPE_LABEL[t.type] || t.type}),
+      t.confidence === "low" ? el("span", {class:"type", text:"· low confidence"}) : null),
+    el("div", {class:"title", text: t.title}),
+    el("div", {class:"sub"},
+      document.createTextNode(`${t.customer || "Unassigned"}${t.customer_source === "model" ? " (suggested)" : ""} · ${t.owner || "not stated"}`),
+      t.due_date ? el("span", {class: overdue ? "overdue" : "", text: ` · due ${fmtDate(t.due_date)}${overdue ? " (overdue)" : ""}`}) : null),
+    det);
+  return c;
+}
+
+function render() {
+  const board = document.getElementById("board"); board.replaceChildren();
+  const visible = tasks.filter(matches);
+  for (const [key, label] of COLS) {
+    const items = visible.filter(t => t.status === key);
+    const list = el("div", {class:"cards"});
+    if (!items.length) list.append(el("div", {class:"empty", text:"Nothing here"}));
+    items.forEach(t => list.append(card(t)));
+    const col = el("section", {class:"col", "data-status": key,
+      ondragover: e => { e.preventDefault(); col.classList.add("over"); },
+      ondragleave: () => col.classList.remove("over"),
+      ondrop: e => { e.preventDefault(); col.classList.remove("over");
+        const id = Number(e.dataTransfer.getData("text/plain")); const t = tasks.find(x => x.id === id);
+        if (t && t.status !== key) patch(id, {status: key}); }},
+      el("h2", {}, el("span", {text: label}), el("span", {text: String(items.length)})), list);
+    board.append(col);
+  }
+  document.querySelectorAll(".tile").forEach(n => n.classList.toggle("active", n.dataset.quick === state.quick && state.quick !== "all"));
+}
+
+async function loadSummary() {
+  const s = await api("/api/summary");
+  for (const k of ["open","p1","overdue","waiting"]) document.getElementById(`t-${k}`).textContent = s[k];
+  const m = s.mail || {};
+  document.getElementById("meta").textContent =
+    `${m.total || 0} emails indexed · ${m.pending || 0} awaiting analysis · ${m.failed || 0} failed · last run ${s.last_run ? new Date(s.last_run).toLocaleString("en-GB") : "never"}`;
+  const nav = document.getElementById("customers"); nav.replaceChildren();
+  const all = el("button", {class: "chip" + (state.customer ? "" : " active"), text: "All customers",
+    onclick: () => { state.customer = ""; loadSummary(); render(); }});
+  nav.append(all);
+  for (const [name, n] of Object.entries(s.by_customer)) {
+    nav.append(el("button", {class: "chip" + (state.customer === name ? " active" : ""), text: `${name} (${n})`,
+      onclick: () => { state.customer = state.customer === name ? "" : name; loadSummary(); render(); }}));
+  }
+}
+
+async function loadDecisions() {
+  const rows = await api("/api/decisions");
+  const host = document.getElementById("decisions"); host.replaceChildren();
+  const filtered = rows.filter(r => !state.customer || (r.customer || "Unassigned") === state.customer);
+  const tbl = el("table", {}, el("thead", {}, el("tr", {}, ...["Date","Customer","Decision","Owner","Source"].map(h => el("th", {text:h})))));
+  const tb = el("tbody");
+  if (!filtered.length) tb.append(el("tr", {}, el("td", {colspan:"5", class:"empty", text:"No decisions recorded"})));
+  for (const r of filtered) {
+    const link = safeUrl(r.web_link);
+    tb.append(el("tr", {},
+      el("td", {text: fmtDate(r.received_at)}), el("td", {text: r.customer || "Unassigned"}),
+      el("td", {}, el("div", {text: r.title}), r.evidence ? el("div", {class:"sub", text: `“${r.evidence}”`}) : null),
+      el("td", {text: r.owner || ""}),
+      el("td", {}, link ? el("a", {href: link, target:"_blank", rel:"noopener noreferrer", text: r.subject || "Open"}) : document.createTextNode(r.subject || ""))));
+  }
+  tbl.append(tb); host.append(tbl);
+}
+
+async function load() {
+  tasks = await api("/api/tasks");
+  const cats = [...new Set(tasks.map(t => t.category).filter(Boolean))].sort();
+  const sel = document.getElementById("f-category"), cur = sel.value;
+  sel.replaceChildren(el("option", {value:"", text:"All categories"}), ...cats.map(c => el("option", {text:c})));
+  sel.value = cur;
+  render(); loadSummary();
+}
+
+document.querySelectorAll(".tile").forEach(n => n.addEventListener("click", () => {
+  state.quick = state.quick === n.dataset.quick ? "all" : n.dataset.quick; render(); }));
+["q","f-priority","f-type","f-category"].forEach(id => document.getElementById(id).addEventListener("input", render));
+document.getElementById("tab-board").onclick = () => {
+  document.getElementById("board").hidden = false; document.getElementById("decisions").hidden = true;
+  document.getElementById("tab-board").classList.add("on"); document.getElementById("tab-dec").classList.remove("on"); };
+document.getElementById("tab-dec").onclick = () => {
+  document.getElementById("board").hidden = true; document.getElementById("decisions").hidden = false;
+  document.getElementById("tab-dec").classList.add("on"); document.getElementById("tab-board").classList.remove("on"); loadDecisions(); };
+load();
+setInterval(load, 5 * 60 * 1000);
+</script>
+</body>
+</html>

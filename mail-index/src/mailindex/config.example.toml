@@ -1,0 +1,60 @@
+# mailindex configuration. Copy to your data directory as config.toml
+# (mailindex init does this for you) and fill in the blanks.
+# This file holds no secrets: the Anthropic key lives in the macOS Keychain
+# and Microsoft tokens are cached in the Keychain by MSAL.
+
+[graph]
+# From your Entra app registration (Starkhorn tenant). No client secret is used.
+tenant_id = ""
+client_id = ""
+# Folders to skip entirely (display names, case-insensitive).
+exclude_folders = ["Junk Email", "Deleted Items", "Drafts", "Outbox",
+                   "Conversation History", "Sync Issues", "Conflicts",
+                   "Local Failures", "Server Failures", "RSS Feeds"]
+# How far back the first sync goes. 0 = the whole mailbox.
+backfill_days = 0
+
+[me]
+name = "Your Name"
+# Every address that is you, including addresses in client tenants whose mail
+# is copied into this mailbox. Used to tell your actions from other people's.
+addresses = ["you@yourcompany.co.uk"]
+
+[internal]
+# Mail where every participant is you or one of these domains is filed here.
+name = "Internal"
+domains = ["yourcompany.co.uk"]
+
+[anthropic]
+model = "claude-opus-5-5"
+effort = "medium"
+# Only mail received in the last N days is sent for extraction by default.
+# Raise it (or pass --since-days) to process older mail. Run with --dry-run first.
+extract_since_days = 30
+max_body_chars = 20000
+concurrency = 4
+# Published list prices in USD per million tokens, used only for the
+# --dry-run estimate. Check current pricing before relying on it.
+price_input_per_mtok = 4.00
+price_output_per_mtok = 20.00
+
+[dashboard]
+port = 8765
+
+# Senders whose mail is filed as notifications without calling the model.
+# keep_sender_patterns override this (e.g. Planner due-date notices).
+[noise]
+sender_patterns = ["no-reply", "noreply", "donotreply", "do-not-reply",
+                   "newsletter", "marketing", "mailer-daemon", "notifications@"]
+keep_sender_patterns = ["planner.office365.com"]
+
+# One block per customer. A folder match wins over a domain match.
+[[customers]]
+name = "Client A"
+folders = ["Client A", "Client A Sent"]
+domains = ["client-a.org.uk"]
+
+[[customers]]
+name = "Client B"
+folders = []
+domains = ["client-b.com"]

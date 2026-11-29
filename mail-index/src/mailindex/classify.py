@@ -1,0 +1,44 @@
+"""Rule-based customer resolution and noise filtering (no model call)."""
+
+from __future__ import annotations
+
+from collections import Counter
+
+from .config import Config
+
+
+def _domain(addr: str) -> str:
+    return addr.rsplit("@", 1)[-1].lower() if "@" in addr else ""
+
+
+def resolve_customer(cfg: Config, folder: dict, from_addr: str,
+                     other_addrs: list[str]) -> tuple[str | None, str]:
+    """Return (customer, source). Folder beats domain; domain beats internal."""
+    path_parts = [p.lower() for p in folder.get("path", folder.get("displayName", "")).split("/")]
+    for c in cfg.customers:
+        if any(f.lower() in path_parts for f in c.folders):
+            return c.name, "folder"
+
+    mine = cfg.my_addresses_lower
+    participants = [a.lower() for a in [from_addr, *other_addrs] if a]
+    domains = Counter(_domain(a) for a in participants)
+    best: tuple[int, str] | None = None
+    for c in cfg.customers:
+        hits = sum(domains[d] for d in c.domains)
+        if hits and (best is None or hits > best[0]):
+            best = (hits, c.name)
+    if best:
+        return best[1], "domain"
+
+    outsiders = [a for a in participants
+                 if a not in mine and _domain(a) not in cfg.internal_domains]
+    if participants and not outsiders:
+        return cfg.internal_name, "internal"
+    return None, "none"
+
+
+def is_noise(cfg: Config, from_addr: str) -> bool:
+    sender = (from_addr or "").lower()
+    if any(p in sender for p in cfg.keep_sender_patterns):
+        return False
+    return any(p in sender for p in cfg.noise_sender_patterns)
